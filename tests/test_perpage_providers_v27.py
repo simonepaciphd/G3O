@@ -1850,6 +1850,48 @@ def test_residual_deciding_part_failed_is_never_saved_or_coded_110b(tmp_path):
         srow.residual_source_type_value(typing, ())
 
 
+def test_residual_source_type_below_the_bar_is_unknown_with_its_check_attached(tmp_path):
+    """Wave-6 smoke defect (PI ruling s43 1 a; INST-0507592): every part answers below the 0.8 bar
+    (``other`` at 0.52), so first_section enters the deciding part as its downgrade target, ``unknown``,
+    while that part's T-024 check carries jev's own answer (``other``). The assembler must not raise
+    ("not the check of the deciding part's answer"): the value stays the combined ``unknown`` (a failed
+    part is downgraded whatever its check, as :func:`jev_page_code.finalize_page`), with the deciding
+    part's check attached."""
+    from dataclasses import replace as dc_replace
+
+    from g3o.classify.jev_page_code import to_pass1_page
+    from g3o.common import source_fields as sf
+    from g3o.run.presweep import source_row_v27 as srow
+
+    run_dir, bound, instrument, world, page = _flip_world(tmp_path)
+    result, _, _, _ = _flipped_round(run_dir, bound, page, flipped=False)
+    typing = sf.code_source_type(page, _type_ask(choice="other", p=0.52), bound.page_config,
+                                 layout=result.chunks)
+    o = typing.outcome
+    assert typing.typed_by == "classifier" and o.failed and o.value == "unknown" and o.part_id is not None
+    assert srow.residual_deciding_part_failed(typing) is None  # answered, below the bar: not a 110 b hold
+
+    adapter = _providers(run_dir, bound, instrument, FakeExtractor(world), FakeEntail()).adapter
+    adapter.set_source_typing(page.page_id, typing)
+    bare = replace(to_pass1_page(result, page), codes=(), verdict="no_genai", page_complete=None)
+    plan, ext, _ = adapter._pass1(bare)
+    adapter._type_support(page.page_id, bare, plan, ext)
+    codes = adapter.source_type_codes(page.page_id)
+    deciding = [sr for sr, rec in codes if rec.chunk_id == o.part_id]
+    assert len(deciding) == 1 and deciding[0].original_value == "other"
+
+    qv, checked = srow.residual_source_type_value(typing, codes)
+    assert qv.row.value == "unknown" and checked.field.value == "unknown"
+    assert checked.field.support == deciding[0]
+
+    # a supported check does not lift a below-bar answer over the bar
+    supported = dc_replace(deciding[0], support_status=support_check.SUPPORTED, value="other")
+    assert sf.checked_source_type(typing, supported).field.value == "unknown"
+    # a check of another answer at the deciding part is still refused
+    with pytest.raises(ValueError, match="deciding part's answer"):
+        sf.checked_source_type(typing, dc_replace(deciding[0], original_value="vendor"))
+
+
 def test_residual_deciding_part_failed_holds_then_only_that_part_is_asked_again_110b(tmp_path, monkeypatch):
     """PI ruling 110 b through the stage. Run 1: the residual question's part 1 raises and every later part
     answers "not covered", so the failed part 1 decides: the institution is held (source_type_residual_part_
