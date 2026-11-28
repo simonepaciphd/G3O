@@ -181,8 +181,11 @@ import hashlib
 import json
 import os
 import re
+import threading
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date as iso_date
 from pathlib import Path
 from types import SimpleNamespace
@@ -2009,6 +2012,7 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
                     cost_check_callback: Callable[[str, dict[str, int]], bool] | None = None,
                     test_only_unbound_providers: bool = False,
                     follow: Any = None,
+                    workers: int = 1,
                     ) -> tuple[list[Stage6Institution], PerPageMetrics]:
     """Code, re-gate and produce every page; return the institutions ready for Stage 6.
 
@@ -2025,7 +2029,16 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
     institution's searched pages are followed after they are coded
     (:func:`_follow_rounds`); the pages fetched are coded and produced with them,
     after the searched pages (attempted order). None: no page is followed.
+
+    ``workers`` (procedural; default 1, the serial loop): how many institutions are
+    coded at once (:func:`_run_parallel`). Pages within an institution stay serial.
+    Every value produced is the serial run's: each institution's work is its own
+    (journal, checkpoints, ``held.json``), and its attrition records, metrics and
+    ready entry are committed in input order. A stage stop raises the first error in
+    input order once the institutions in flight have finished.
     """
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ValueError(f"workers must be a positive integer, got {workers!r}")
     if page_config.setup_pointer != instrument["instrument_id"] or \
             activity_config.setup_pointer != instrument["instrument_id"]:
         raise ValueError("per-page coder configuration is bound to a different instrument")
@@ -2049,7 +2062,50 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
              "page": {"configured_model": page_config.configured_model, "coder_version": page_config.coder_version},
              "activity": {"configured_model": activity_config.configured_model,
                           "coder_version": activity_config.coder_version}}
-    for inst in institutions:
+    if workers > 1 and cost_check_callback is not None:  # called from several workers: one at a time
+        cost_check_callback = _serialized(cost_check_callback)
+    one = _InstitutionPass(run_dir, ask_fn=ask_fn, providers=providers, page_config=page_config,
+                           activity_config=activity_config, instrument=instrument,
+                           cost_check_callback=cost_check_callback, follow=follow, official_sites=official_sites,
+                           setup=setup)
+    if workers == 1:
+        for inst in institutions:
+            part, item = one(inst)
+            _merge_metrics(metrics, part)
+            if item is not None:
+                ready.append(item)
+    else:
+        _run_parallel(run_dir, institutions, one, workers, metrics, ready)
+    # Ruling 48.3 a: the pass finished (a stage stop raised above and never gets here); held
+    # institutions stay pending, and the report decides them from held.json first (ruling 45 a).
+    # Marker only: the stage does not skip on it, a resume runs the pass again.
+    mark_done(run_dir, DONE_MARKER, no_batch=True)
+    return ready, metrics
+
+
+class _InstitutionPass:
+    """One institution's pass of :func:`run_perpage_v27` (the body of its serial loop).
+
+    Returns the institution's own :class:`PerPageMetrics` and its Stage 6 input (None
+    when it is held or failed); the caller merges them in input order
+    (:func:`_merge_metrics`). Everything else it writes is the institution's own.
+    """
+
+    def __init__(self, run_dir: Path, *, ask_fn: Any, providers: PerPageProviders, page_config: PageCoderConfig,
+                 activity_config: ActivityCoderConfig, instrument: dict[str, Any],
+                 cost_check_callback: Callable[[str, dict[str, int]], bool] | None, follow: Any,
+                 official_sites: Any, setup: dict[str, Any]) -> None:
+        self.run_dir, self.ask_fn, self.providers = run_dir, ask_fn, providers
+        self.page_config, self.activity_config, self.instrument = page_config, activity_config, instrument
+        self.cost_check_callback, self.follow = cost_check_callback, follow
+        self.official_sites, self.setup = official_sites, setup
+
+    def __call__(self, inst: PerPageInstitution) -> tuple[PerPageMetrics, Stage6Institution | None]:
+        run_dir, ask_fn, providers = self.run_dir, self.ask_fn, self.providers
+        page_config, activity_config, instrument = self.page_config, self.activity_config, self.instrument
+        cost_check_callback, follow = self.cost_check_callback, self.follow
+        official_sites, setup = self.official_sites, self.setup
+        metrics = PerPageMetrics()
         inst_dir = institution_dir(run_dir, inst.institution_id)
         journal = RequestJournal(inst_dir / WORK_DIR / JOURNAL, setup)
         ask = journal.ask(ask_fn)
@@ -2100,7 +2156,7 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
                 attrition.record(run_dir, institution_id=inst.institution_id, stage=STAGE, reason=HELD_REASON,
                                  detail=", ".join(_hold_label(h) for h in holds))
             metrics.held.append(inst.institution_id)
-            continue
+            return metrics, None
         products: list[PageProduct | ReviewedPage] = []
         next_source = 1
         uncarried: UncarriedCombinedValue | None = None
@@ -2150,7 +2206,7 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
                                  reason=NO_PAGE_CODED_FAILED,
                                  detail=", ".join(f"{p['page_id']}:{p['reason']}" for p in failed_pages))
                 metrics.failed.append(inst.institution_id)
-                continue
+                return metrics, None
             broken = {"page_id": inst.institution_id, "stage": NO_PAGE_CODED, "failed_pages": failed_pages}
         if uncarried is not None or broken is not None:
             hold = broken if broken is not None else {
@@ -2162,15 +2218,161 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
             attrition.record(run_dir, institution_id=inst.institution_id, stage=STAGE, reason=HELD_REASON,
                              detail=detail)
             metrics.held.append(inst.institution_id)
-            continue
+            return metrics, None
         _clear_held(run_dir, inst.institution_id, held_path)
-        ready.append(_institution(inst, products))
+        item = _institution(inst, products)
         metrics.ready.append(inst.institution_id)
-    # Ruling 48.3 a: the pass finished (a stage stop raised above and never gets here); held
-    # institutions stay pending, and the report decides them from held.json first (ruling 45 a).
-    # Marker only: the stage does not skip on it, a resume runs the pass again.
-    mark_done(run_dir, DONE_MARKER, no_batch=True)
-    return ready, metrics
+        return metrics, item
+
+
+def _merge_metrics(into: PerPageMetrics, part: PerPageMetrics) -> None:
+    """Add one institution's metrics to the pass's, as the serial loop accumulated them (lists extended,
+    counts added, dicts updated in order); an unknown field type is refused, never dropped."""
+    for f in fields(PerPageMetrics):
+        total, value = getattr(into, f.name), getattr(part, f.name)
+        if isinstance(total, list):
+            total.extend(value)
+        elif isinstance(total, dict):
+            total.update(value)
+        elif isinstance(total, int) and not isinstance(total, bool):
+            setattr(into, f.name, total + value)
+        else:
+            raise TypeError(f"PerPageMetrics.{f.name}: no merge rule for {type(total).__name__}")
+
+
+def _serialized(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """``fn`` called by one thread at a time (a caller's callback is not assumed thread-safe)."""
+    lock = threading.Lock()
+
+    def call(*args: Any, **kwargs: Any) -> Any:
+        with lock:
+            return fn(*args, **kwargs)
+    return call
+
+
+class _Abandoned(BaseException):  # noqa: N818 - not an error of the institution: the pass is stopping
+    """Raised in a worker that waits for earlier institutions (to read the ledger) once the pass stops."""
+
+
+_END = object()  # the input iterator ended normally
+
+
+def _run_parallel(run_dir: Path, institutions: Iterable[PerPageInstitution], one: _InstitutionPass,
+                  workers: int, metrics: PerPageMetrics, ready: list[Stage6Institution]) -> None:
+    """Run ``one`` over ``institutions`` on ``workers`` threads, committing in input order.
+
+    - Inputs are drawn lazily, in the calling thread, at most ``2 * workers`` ahead of
+      the first uncommitted institution (a lazy builder keeps a bounded number of
+      institutions' page text in memory).
+    - Each institution's attrition records are deferred (:func:`attrition.defer`) and
+      appended when it is committed, so the ledger's line order is the serial one.
+      A worker that reads the ledger (:func:`_failure_reason`) first waits until every
+      earlier institution is committed, so it reads what the serial loop would.
+    - Commit (calling thread, input order): the deferred records, then
+      :func:`_merge_metrics` and the ready entry.
+    - The first institution that raises (any exception, a stage stop or not) stops the
+      pass: no later institution starts, the ones in flight finish (their records are
+      appended after, for the resume), and the error of the EARLIEST institution in
+      input order that raised is re-raised once every institution before it is
+      committed, as the serial loop would raise it. An error of the input iterator
+      itself is raised at its place in the order.
+    - An institution id given twice waits for its earlier pass to be committed.
+    """
+    cond = threading.Condition()
+    state: dict[str, Any] = {"committed": -1, "stop_at": None, "aborted": False}
+
+    def wait_committed(upto: int) -> bool:
+        with cond:
+            while state["committed"] < upto and not state["aborted"]:
+                cond.wait()
+            return state["committed"] >= upto
+
+    def stop_at(idx: int) -> None:
+        with cond:
+            if state["stop_at"] is None or idx < state["stop_at"]:
+                state["stop_at"] = idx
+
+    def task(idx: int, inst: PerPageInstitution, after: int) -> tuple[Any, Any, BaseException | None] | None:
+        with cond:
+            if state["stop_at"] is not None and idx > state["stop_at"]:
+                return None  # the pass stops before this institution: never started
+        if after >= 0 and not wait_committed(after):  # the same institution id, earlier in the input
+            return None
+        held = attrition.defer(run_dir, inst.institution_id)
+
+        def before_read() -> None:
+            if not wait_committed(idx - 1):
+                raise _Abandoned(inst.institution_id)
+        try:
+            with attrition.reading_as(held, before_read):
+                return held, one(inst), None
+        except BaseException as exc:  # handed to the calling thread, which raises it in input order
+            stop_at(idx)
+            return held, None, exc
+
+    pending: deque[tuple[int, Any]] = deque()
+    last_of: dict[str, int] = {}
+    source = enumerate(institutions)
+    end: Any = None  # _END, or the input iterator's own error
+    first: BaseException | None = None
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="perpage_v27")
+    try:
+        def fill() -> None:
+            nonlocal end
+            while end is None and len(pending) < 2 * workers:
+                with cond:
+                    if state["stop_at"] is not None:
+                        return
+                try:
+                    idx, inst = next(source)
+                except StopIteration:
+                    end = _END
+                    return
+                except BaseException as exc:  # raised once every institution before it is committed
+                    end = exc
+                    return
+                after = last_of.get(inst.institution_id, -1)
+                last_of[inst.institution_id] = idx
+                pending.append((idx, pool.submit(task, idx, inst, after)))
+
+        fill()
+        while pending:
+            idx, future = pending[0]
+            out = future.result()
+            pending.popleft()  # (left in place while waiting: an interrupt drains it in ``finally``)
+            if out is None:  # only a pass already stopping skips; an earlier institution raised first
+                raise RuntimeError(f"per-page stage: institution #{idx} was skipped before any stop")
+            held, result, exc = out
+            attrition.flush(held)
+            if exc is not None:
+                first = exc
+                break
+            part, item = result
+            _merge_metrics(metrics, part)
+            if item is not None:
+                ready.append(item)
+            with cond:
+                state["committed"] = idx
+                cond.notify_all()
+            fill()
+        if first is None and end is not None and end is not _END:
+            first = end
+    finally:
+        with cond:  # nothing new starts; a worker waiting on an earlier institution is released
+            state["aborted"] = True
+            if state["stop_at"] is None:
+                state["stop_at"] = -1
+            cond.notify_all()
+        for _idx, future in pending:
+            future.cancel()
+        pool.shutdown(wait=True)
+        for _idx, future in pending:  # drained: the records of the institutions that were in flight (resume)
+            if not future.cancelled() and future.exception() is None:
+                out = future.result()
+                if out is not None:
+                    attrition.flush(out[0])
+    if first is not None:
+        raise first
 
 
 def _clear_held(run_dir: Path, institution_id: str, held_path: Path) -> None:

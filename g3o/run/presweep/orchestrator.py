@@ -339,6 +339,10 @@ class V27Dispatch:
       path, ``no_batch``, unless it names a mode.
     - ``batch_client``: ``submit_batch`` / ``batch_status`` / ``batch_results``
       (``AnthropicExtractorClient``), required by a batched mode.
+    - ``perpage_workers``: institutions the per-page stage codes at once
+      (``run_perpage_v27(workers=...)``; procedural, every value equals the serial
+      run's). The production entry reads ``G3O_V27_PERPAGE_WORKERS``
+      (``v27_entry.perpage_workers``); default 1, serial.
     """
 
     settings: Any
@@ -349,6 +353,7 @@ class V27Dispatch:
     follow_fetch: Callable[[str], Any] | None = None
     extractor_mode: str = "no_batch"
     batch_client: Any = None
+    perpage_workers: int = 1
 
 
 def _require_v27_dispatch(v27: V27Dispatch | None) -> V27Dispatch:
@@ -677,7 +682,7 @@ def run_v27_dispatch(
         result = run_perpage_v27(
             run_dir, _same_pages(institutions, page_keys), ask_fn=v27.jev_ask_fn, providers=providers,
             page_config=bound.page_config, activity_config=bound.activity_config,
-            instrument=instrument, follow=follow,
+            instrument=instrument, follow=follow, workers=v27.perpage_workers,
         )
         waves.append(result[1])
         return result
