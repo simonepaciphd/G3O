@@ -233,10 +233,11 @@ def test_parallel_over_stored_artifacts_equals_serial(tmp_path, monkeypatch):
     scraped = ScrapedPages(art)
 
     def run_dir(sub):
-        from tests._layout import write_manifest
         import json
+
         from g3o.common.paths import institution_dir
         from g3o.run.presweep.config import PIPELINE_V27
+        from tests._layout import write_manifest
 
         d = tmp_path / sub
         ids = [institution_record(r)["institution_id"] for r in rows]
@@ -343,7 +344,7 @@ def test_worker_count_must_be_a_positive_integer(tmp_path, monkeypatch, value):
 
 def test_worker_count_default(monkeypatch):
     monkeypatch.delenv(WORKERS_ENV, raising=False)
-    assert pin.prepass_workers() == pin.DEFAULT_PREPASS_WORKERS == 3
+    assert pin.prepass_workers() == pin.DEFAULT_PREPASS_WORKERS == 1  # opt-in pool (review a1b415f item 3)
 
 
 def test_memoised_inputs_are_built_on_the_calling_thread_under_parallel_per_page_workers(tmp_path, monkeypatch):

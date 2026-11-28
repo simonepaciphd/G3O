@@ -131,7 +131,8 @@ PAGE_STATE = {
                   "core.content_contact_details only (codebook input_text main_plus_chrome; r2#48)",
          "shown_text": "verbatim excerpts of the stored chrome_text: every passage within 30 words of the "
                        "institution's name (loose match) or of a contact signal, overlapping passages merged, "
-                       "one passage per line, cut at a word boundary to its first 18,000 estimated tokens; "
+                       "one passage per line, cut at a word boundary, or at a character when there is none, to its "
+                       "first 18,000 estimated tokens; "
                        "followed by extracted emails; the same excerpts accompany every part; omitted if not "
                        "measured, or if no passage is kept and the page has no extracted email; the stored page "
                        "record keeps the full chrome (RC-D-052)"},

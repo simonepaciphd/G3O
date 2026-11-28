@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from g3o.classify import jev_page_code as jpc
 from g3o.common import attrition
 from g3o.common.instrument import load_instrument
 from g3o.common.jev_client import JevAccountError
@@ -50,8 +51,6 @@ from tests.test_e2e_perpage_v27 import (  # noqa: F401 - _paragraph_layout is an
     _paragraph_layout,
 )
 from tests.test_follow_v27 import FakeFetch, FollowProviders, WorldLeg
-
-from g3o.classify import jev_page_code as jpc
 
 #: The real layout (RC-D-052 overhead guard inside), captured before the e2e fixture's autouse
 #: ``_paragraph_layout`` replaces it for the test's duration.

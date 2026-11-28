@@ -212,7 +212,7 @@ def _identity(run_dir: Path, row: Mapping[str, Any], inst_id: str) -> dict[str, 
 FIELD_INPUTS = ("url", "text", "fetch_metadata", "metadata_dates")
 #: Environment variable: worker processes for the first pass's A3/A4 computation (1 = serial).
 WORKERS_ENV = "G3O_V27_INPUT_WORKERS"
-DEFAULT_PREPASS_WORKERS = 3
+DEFAULT_PREPASS_WORKERS = 1  # pool is opt-in: set G3O_V27_INPUT_WORKERS after measuring memory (review a1b415f item 3)
 #: Below this many institutions to compute, the first pass stays serial (a pool costs more to start).
 PARALLEL_MIN_INSTITUTIONS = 64
 _LOG = logging.getLogger(__name__)
