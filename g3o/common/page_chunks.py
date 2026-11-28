@@ -487,6 +487,17 @@ class PreparedPageRequest:
     reserved_tokens: int
 
 
+class RequestOverheadOverLimit(ValueError):  # noqa: N818 - names the refusal; a ValueError, as before
+    """The page's request cannot fit any page text: its fixed part (the empty-text request) is at or
+    over the budget, or it cannot fit even at one character (RC-D-052 item 6). A subclass of
+    :class:`ValueError`, so every existing ``except ValueError`` still catches it."""
+
+    def __init__(self, message: str, *, page_id: str, empty_estimate: int, budget: int) -> None:
+        super().__init__(f"{message} (page {page_id}: empty-text request {empty_estimate} tokens, "
+                         f"budget {budget})")
+        self.page_id, self.empty_estimate, self.budget = page_id, empty_estimate, budget
+
+
 def prepare_page_requests(
     page_id: str,
     text: str,
@@ -540,10 +551,12 @@ def prepare_page_requests(
         # Refuse impossible fixed overhead before repeatedly subdividing text.
         _, empty_estimate = encode(replace(chunk, text="", end=chunk.start))
         if empty_estimate >= budget:
-            raise ValueError("serialized request overhead leaves no page-text budget")
+            raise RequestOverheadOverLimit("serialized request overhead leaves no page-text budget",
+                                           page_id=page_id, empty_estimate=empty_estimate, budget=budget)
         halves = halve_chunk(chunk, estimator=est)
         if halves is None:
-            raise ValueError("serialized request cannot fit even at one character")
+            raise RequestOverheadOverLimit("serialized request cannot fit even at one character",
+                                           page_id=page_id, empty_estimate=empty_estimate, budget=budget)
         pending.extend(reversed(halves))
     return prepared
 

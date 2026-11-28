@@ -32,9 +32,18 @@ Ruled specifics:
 - The two contact items read main + chrome text (codebook ``main_plus_chrome``,
   r2#48; PI Q4 b). jev shares one state across a request's questions, so they go
   in their own request per part whose state adds the chrome text under
-  :data:`CHROME_STATE_FIELD` (PI 2026-11-07 item 1a). When the
-  page's chrome was not measured or is empty, they join the main request
-  (``chrome_status`` says which).
+  :data:`CHROME_STATE_FIELD` (PI 2026-11-07 item 1a), preceded by the
+  :data:`CHROME_NOTE_FIELD` sentence. The chrome sent is :func:`sent_chrome`:
+  excerpts of the stored chrome around the institution's name and contact signals,
+  with an 18,000-token backstop, then the T-014 emails (RC-D-052,
+  :mod:`g3o.classify.chrome_filter`); the stored record keeps the full chrome
+  (:func:`contact_text`). When the page's chrome was not measured, or nothing is
+  sent (no passage kept and no email), they join the main request
+  (``chrome_status`` says which: ``no_excerpt`` when the stored chrome is not
+  blank but no passage was kept, RC-D-052 O-5 a).
+- A page whose request is over the limit on its fixed part alone (no room for any
+  page text) fails as a page, ``jev_request_overhead_over_limit`` (RC-D-052 item 6,
+  PI 6 a); the run and the institution's other pages go on.
 - A part request with no request id is a failed part request
   (``jev_missing_request_id``; PI Q5); no placeholder id is ever recorded.
   An empty or whitespace-only id is missing too
@@ -53,6 +62,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from g3o.classify.chrome_filter import CHROME_NOTE, filter_chrome
 from g3o.classify.questions.v27 import choice_request, load_set
 from g3o.codebook.loader import Codebook, load_codebook
 from g3o.common import part_combine as pc
@@ -62,6 +72,7 @@ from g3o.common.page_chunks import (
     DEFAULT_MAX_SPLIT_DEPTH,
     JEV_STATE_TOKEN_LIMIT,
     Chunk,
+    RequestOverheadOverLimit,
     TokenEstimator,
     halve_chunk,
     prepare_page_requests,
@@ -76,8 +87,10 @@ COMPLETE = "core.page_complete"
 #: Questions of the page set this stage does not ask, with the reason.
 SKIPPED_QUESTIONS: Mapping[str, str] = {}
 
-#: PI 2026-11-07 item 1a: stored chrome verbatim, followed by stored email links.
+#: PI 2026-11-07 item 1a, narrowed by RC-D-052: chrome excerpts, followed by stored email links.
 CHROME_STATE_FIELD = "chrome_text"
+#: RC-D-052 4 a / O-1 a: the sentence saying the chrome is excerpted, just before the chrome field.
+CHROME_NOTE_FIELD = "chrome_note"
 CHROME_INPUT = "main_plus_chrome"
 GROUP_MAIN = "main"
 GROUP_CHROME = "chrome"
@@ -95,6 +108,8 @@ MISSING_REQUEST_ID = "jev_missing_request_id"
 REQUEST_FAILED = "jev_request_failed"
 ANSWER_MISSING = "jev_answer_missing"
 OVER_LIMIT = "jev_part_over_limit"
+#: RC-D-052 item 6 (PI 6 a): the request's fixed part leaves no page-text budget; the page fails.
+OVERHEAD_OVER_LIMIT = "jev_request_overhead_over_limit"
 
 AskFn = Callable[[dict[str, Any], dict[str, dict[str, Any]]], JevResult]
 
@@ -195,7 +210,8 @@ def build_state(page: PageInput, chunk: Chunk, index: int, n_parts: int, qset: M
         state["part_note"] = qset["part_prompt"]["sentence"]
     state["page_text"] = chunk.text
     if chrome:
-        state[CHROME_STATE_FIELD] = contact_text(page)
+        state[CHROME_NOTE_FIELD] = CHROME_NOTE
+        state[CHROME_STATE_FIELD] = sent_chrome(page)
     return state
 
 
@@ -219,16 +235,41 @@ def serialize_request(state: Mapping[str, Any], questions: Mapping[str, Any]) ->
 
 
 def contact_text(page: PageInput) -> str | None:
-    """Preserve stored chrome exactly; append T-014 addresses in their stored order."""
+    """Preserve stored chrome exactly; append T-014 addresses in their stored order.
+
+    The FULL chrome: the stored page record, the support check and Stage 6 read this (RC-D-052 5 b).
+    Models are sent :func:`sent_chrome`."""
     if page.chrome_text is None:
         return None  # pre-T-014 page: omit the field, per the existing ruling
     emails = "\n".join(page.email_links or ())
     return page.chrome_text + ("\n" + emails if emails else "")
 
 
+def sent_chrome(page: PageInput) -> str | None:
+    """The chrome text sent to models (RC-D-052): the filtered stored chrome
+    (:func:`g3o.classify.chrome_filter.filter_chrome`), then the T-014 addresses in their stored order,
+    whole. No passage kept: the addresses alone (O-3 a), or ``""`` when there is none (nothing is sent).
+    ``None``: chrome not measured (the field is omitted, as before)."""
+    filtered = filter_chrome(page.chrome_text, page.institution)
+    if filtered is None:
+        return None
+    emails = "\n".join(page.email_links or ())
+    if not filtered:
+        return emails
+    return filtered + ("\n" + emails if emails else "")
+
+
 def _chrome_sent(page: PageInput) -> bool:
-    text = contact_text(page)
+    text = sent_chrome(page)
     return bool(text and text.strip())
+
+
+def _chrome_status(page: PageInput) -> str:
+    if page.chrome_text is None:
+        return "not_measured"
+    if page.chrome_text.strip() and not filter_chrome(page.chrome_text, page.institution):
+        return "no_excerpt"  # RC-D-052 O-5 a: stored chrome, no passage kept (emails alone, or nothing)
+    return "sent" if _chrome_sent(page) else "empty"
 
 
 def _groups(questions: Sequence[dict[str, Any]], s: _Setup, page: PageInput) -> list[tuple[str, list[dict[str, Any]]]]:
@@ -249,9 +290,12 @@ def plan_layout(page: PageInput, config: PageCoderConfig, s: _Setup) -> list[Chu
                                       build_questions(qs, part=True)) for qs in probes]
         return max(payloads, key=config.estimator.tokens)
 
-    prepared = prepare_page_requests(page.page_id, page.text, serialize_request=largest,
-                                     estimator=config.estimator, limit_tokens=config.limit_tokens,
-                                     reserved_tokens=config.reserved_tokens)
+    try:
+        prepared = prepare_page_requests(page.page_id, page.text, serialize_request=largest,
+                                         estimator=config.estimator, limit_tokens=config.limit_tokens,
+                                         reserved_tokens=config.reserved_tokens)
+    except RequestOverheadOverLimit as exc:  # RC-D-052 item 6 (PI 6 a): this page fails, the run goes on
+        raise PageFailed(OVERHEAD_OVER_LIMIT, str(exc)) from exc
     return [p.chunk for p in prepared]
 
 
@@ -480,8 +524,7 @@ def code_page(page: PageInput, ask_fn: AskFn, config: PageCoderConfig, *,
     common = dict(page_id=page.page_id, institution_id=page.institution_id, url=page.url,
                   question_set_version=qsv, codebook_sha256=s.qset["codebook_sha256"],
                   coder_version=config.coder_version)
-    chrome_status = ("sent" if _chrome_sent(page) else
-                     "not_measured" if page.chrome_text is None else "empty")
+    chrome_status = _chrome_status(page)
 
     reason = readability_failure(page.text)
     if reason is not None:
@@ -793,12 +836,13 @@ def to_pass1_page(result: PageCodeResult, page: PageInput) -> Any:
         url=page.url, title=page.title, text=page.text, chunks=tuple(result.chunks), codes=codes,
         verdict=result.verdict.value,
         page_complete=complete.value if complete is not None and complete.state == "combined" else None,
-        chrome_text=contact_text(page), links=page.links, has_metadata_date=page.has_metadata_date)
+        chrome_text=contact_text(page), chrome_shown=sent_chrome(page), links=page.links,
+        has_metadata_date=page.has_metadata_date)
 
 
 __all__ = [
-    "CHROME_STATE_FIELD", "CODER_VERSION", "SKIPPED_QUESTIONS", "FinalPage", "ItemOutcome", "LayoutPartOverLimit",
+    "CHROME_NOTE_FIELD", "CHROME_STATE_FIELD", "CODER_VERSION", "OVERHEAD_OVER_LIMIT", "SKIPPED_QUESTIONS", "FinalPage", "ItemOutcome", "LayoutPartOverLimit",
     "PageCodeResult", "PageCoderConfig", "PageFailed", "bounded_error_detail", "first_failure_note", "PageInput", "build_questions", "build_state",
     "code_page", "finalize_page", "gate_open", "gated_out_value", "part_answer", "plan_layout",
-    "serialize_request", "to_pass1_page",
+    "contact_text", "sent_chrome", "serialize_request", "to_pass1_page",
 ]

@@ -47,6 +47,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from g3o.classify.chrome_filter import CHROME_NOTE
 from g3o.codebook.loader import Codebook, load_codebook
 from g3o.common.page_chunks import Chunk
 from g3o.extract.anthropic_client import ExtractorJob, build_params, make_custom_id
@@ -170,6 +171,10 @@ class Pass1Page:
     chrome_text: str | None = None  # T-014; None = not measured
     links: tuple[dict[str, Any], ...] | None = None  # T-014; None = not measured
     has_metadata_date: bool = False  # a deterministic publication date was found
+    #: RC-D-052: the chrome shown to the extractor (filtered, then the T-014 emails;
+    #: :func:`g3o.classify.jev_page_code.sent_chrome`). ``chrome_text`` stays the FULL chrome: quotes are
+    #: checked against it (``PageSources.from_page``, the stored page artifact). None or blank: no chrome shown.
+    chrome_shown: str | None = None
 
     def __post_init__(self) -> None:
         if not self.chunks:
@@ -294,7 +299,7 @@ def select_requests(page: Pass1Page, rules: Pass1Rules | None = None) -> Request
             chunk_id=code.chunk_id,
             question=rules.questions[code.item_id],
             answer=code.value,
-            allow_chrome=code.item_id in rules.chrome_items and bool(page.chrome_text),
+            allow_chrome=code.item_id in rules.chrome_items and bool(page.chrome_shown),
         ))
 
     links: tuple[StoredLink, ...] = ()
@@ -452,8 +457,9 @@ def build_user_message(page: Pass1Page, plan: RequestPlan) -> str:
     ]
     for c in page.chunks:
         out += [f'<part id="{c.chunk_id}">', c.text, "</part>"]
-    if page.chrome_text and any(t.allow_chrome for t in plan.quote_tasks):
-        out += [f'<chrome id="{page.chrome_id}">', page.chrome_text, "</chrome>"]
+    if page.chrome_shown and any(t.allow_chrome for t in plan.quote_tasks):
+        # RC-D-052 O-2 a: the coder's sentence, byte-identical, just before the (filtered) chrome block
+        out += [CHROME_NOTE, f'<chrome id="{page.chrome_id}">', page.chrome_shown, "</chrome>"]
     if plan.link_task:
         out += ["", "STORED LINKS:"]
         out += [json.dumps({"link_id": ln.link_id, "address": ln.url, "link_text": ln.anchor_text,

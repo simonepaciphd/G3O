@@ -159,6 +159,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
 
+from g3o.classify.chrome_filter import filter_chrome
 from g3o.classify.jev_activity_code import GATE_RULE
 from g3o.codebook import r16_candidate as r16
 from g3o.common import source_fields as sf
@@ -550,9 +551,14 @@ def content_contact_emails(contact: str, page: Any) -> RowValue:
     ``mailto:`` hrefs; each address is passed back as ``mailto:<address>`` so the
     helper's signed regex reads it. The chrome text (T-014 header and footer, one
     field) is passed as the header text; ``None`` (not measured) is skipped.
+
+    RC-D-052 7 b / O-6 a: the header text is the chrome the models see, filtered and cut by the
+    18,000-token backstop (:func:`g3o.classify.chrome_filter.filter_chrome`, on the page's institution
+    name), without the appended emails (they reach CX-53 here as e-mail links).
     """
     links = tuple(f"mailto:{address}" for address in (page.email_links or ()))
-    value = sc.extract_contact_emails(contact, page.text, header_text=page.chrome_text, email_links=links)
+    header = filter_chrome(page.chrome_text, page.institution)
+    value = sc.extract_contact_emails(contact, page.text, header_text=header, email_links=links)
     return _row(sc.CONTACT_EMAILS_ITEM, value, "items/core.content_contact_emails/rules/0-2 (CX-53)")
 
 

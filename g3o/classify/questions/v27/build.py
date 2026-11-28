@@ -30,6 +30,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from g3o.classify.chrome_filter import CHROME_NOTE
 from g3o.codebook.generators import (
     GENERATED_DIR,
     _criterion,
@@ -90,7 +91,9 @@ PACKET_RULINGS = {
     "W-08": 'PI 2026-11-05 chat "w8a" (W-08 a: sentence as a field; quote, source type, date, address); '
             'PI chat "all recs accepted" (RULINGS.md item 4, to be recorded as RC-D-022): W8 (i)-(iv) a pool_note, quote_text, source_publication_date, page_part; '
             'PI 2026-11-08 chat "accept all" (2026-11-08 RULINGS.md item 2.11-12): lane A 5 a source_type as its signed label, 6 a no date = field left out',
-    "B-Q4": 'PI 2026-11-07 recovery reply "1a": chrome_text verbatim then emails in the same chrome_text field; full chrome, not footer-only',
+    "B-Q4": 'PI 2026-11-07 recovery reply "1a": chrome_text verbatim then emails in the same chrome_text field; full chrome, not footer-only'
+            '; narrowed by RC-D-052 (PI 2026-11-28 "B with 30 words", "1c, 2a 3a 4a 5b 6a 7b 8b", "all as rec"): '
+            'excerpts around name and contact signals, 18,000-token backstop, full chrome stored',
     "W-09": 'PI 2026-11-24 chat "approve all" (RULINGS-1124 section 37: wording 1, choice a): institution_type and '
             'institution_disambiguation, the master cells verbatim, after level_of_government; a blank cell is left out',
 }
@@ -120,11 +123,18 @@ PAGE_STATE = {
         {"name": "page_part", "value": "chunk marker '{i} of {n}' (always present)"},
         {"name": "part_note", "value": "signed slot shared/part_prompt/sentence, only when n > 1"},
         {"name": "page_text", "value": "the part's main text"},
-        {"name": "chrome_text",                                               # PI recovery item 1a
+        {"name": "chrome_note",                                               # RC-D-052 4 a, O-1 a
+         "value": "builder text (RC-D-052 4 a), only in the chrome request when chrome is sent",
+         "shown_text": CHROME_NOTE},
+        {"name": "chrome_text",                                               # PI recovery item 1a; RC-D-052
          "value": "the page's chrome text, in the requests of core.content_contact_named and "
                   "core.content_contact_details only (codebook input_text main_plus_chrome; r2#48)",
-         "shown_text": "stored chrome_text verbatim, followed by extracted emails; "
-                       "the same full page chrome accompanies every part; omitted if not measured"},
+         "shown_text": "verbatim excerpts of the stored chrome_text: every passage within 30 words of the "
+                       "institution's name (loose match) or of a contact signal, overlapping passages merged, "
+                       "one passage per line, cut at a word boundary to its first 18,000 estimated tokens; "
+                       "followed by extracted emails; the same excerpts accompany every part; omitted if not "
+                       "measured, or if no passage is kept and the page has no extracted email; the stored page "
+                       "record keeps the full chrome (RC-D-052)"},
     ],
 }
 
