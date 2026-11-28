@@ -465,9 +465,18 @@ def test_chrome_keeps_verbatim_text_then_stored_emails(rules):
     chrome = "  Header and footer\nwith spacing  "
     inp = page(chrome=chrome, email_links=("a@example.org", "b@example.org"))
     result = jpc.code_page(inp, fake, cfg(rules))
+    # RC-D-052 5 b: the stored/checked chrome stays verbatim, then the stored emails
     assert jpc.to_pass1_page(result, inp).chrome_text == chrome + "\na@example.org\nb@example.org"
+    # RC-D-052 O-3 a: no passage of this chrome is kept (no name or contact anchor), so the emails alone are sent
     states = [s for s, q in fake.calls if set(q) & set(CONTACT)]
-    assert states and all(s["chrome_text"] == chrome + "\na@example.org\nb@example.org" for s in states)
+    assert states and all(s["chrome_text"] == "a@example.org\nb@example.org" for s in states)
+    # a kept passage is sent verbatim (an exact slice of the stored chrome), then the emails
+    chrome = "  Header and footer\nContact us  "
+    inp = page(chrome=chrome, email_links=("a@example.org",))
+    fake = FakeJev(dict(DEFAULTS))
+    jpc.code_page(inp, fake, cfg(rules))
+    states = [s for s, q in fake.calls if set(q) & set(CONTACT)]
+    assert states and all(s["chrome_text"] == "Header and footer\nContact us\na@example.org" for s in states)
     assert all("email_links" not in s and "page_chrome_text" not in s for s, _ in fake.calls)
 
 

@@ -78,9 +78,14 @@
         "value": "the part's main text"
       },
       {
+        "name": "chrome_note",
+        "value": "builder text (RC-D-052 4 a), only in the chrome request when chrome is sent",
+        "shown_text": "chrome_text holds only excerpts of this page's header and footer, the passages around the institution's name and around contact details (other parts may be left out), followed by any e-mail addresses linked on the page."
+      },
+      {
         "name": "chrome_text",
         "value": "the page's chrome text, in the requests of core.content_contact_named and core.content_contact_details only (codebook input_text main_plus_chrome; r2#48)",
-        "shown_text": "stored chrome_text verbatim, followed by extracted emails; the same full page chrome accompanies every part; omitted if not measured"
+        "shown_text": "verbatim excerpts of the stored chrome_text: every passage within 30 words of the institution's name (loose match) or of a contact signal, overlapping passages merged, one passage per line, cut at a word boundary to its first 18,000 estimated tokens; followed by extracted emails; the same excerpts accompany every part; omitted if not measured, or if no passage is kept and the page has no extracted email; the stored page record keeps the full chrome (RC-D-052)"
       }
     ]
   },
@@ -88,7 +93,7 @@
     {
       "packet_item": "B-Q4",
       "approval": "approved",
-      "approval_record": "PI 2026-11-07 recovery reply \"1a\": chrome_text verbatim then emails in the same chrome_text field; full chrome, not footer-only"
+      "approval_record": "PI 2026-11-07 recovery reply \"1a\": chrome_text verbatim then emails in the same chrome_text field; full chrome, not footer-only; narrowed by RC-D-052 (PI 2026-11-28 \"B with 30 words\", \"1c, 2a 3a 4a 5b 6a 7b 8b\", \"all as rec\"): excerpts around name and contact signals, 18,000-token backstop, full chrome stored"
     },
     {
       "packet_item": "W-01",
