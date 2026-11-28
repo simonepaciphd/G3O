@@ -1046,3 +1046,44 @@ def test_run_presweep_v27_writes_the_stage_cost_block_outside_the_stage_1_to_4_b
     assert report["total_prompt_tokens"] == 0 and report["budget_exceeded"] is False
     assert {s["stage"] for s in report["stages"]}.isdisjoint(block)
     assert report[orch.V27_BUDGET_SCOPE_KEY] == orch.V27_BUDGET_SCOPE
+
+
+# ---------------------------------------------------------------------------
+# Worker settings (procedural): validated at entry, recorded in the manifest
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "two", "1.5"])
+def test_a_bad_input_worker_setting_is_refused_before_planning(tmp_path, monkeypatch, bad):
+    """G3O_V27_INPUT_WORKERS is read only when the default builder runs (after Stages 1-4): a bad value is
+    refused on entry instead, before planning and any spend."""
+    from g3o.run.presweep import perpage_inputs_v27 as pin
+
+    _no_planning(monkeypatch)
+    monkeypatch.setenv(pin.WORKERS_ENV, bad)
+    with pytest.raises(ValueError, match=pin.WORKERS_ENV):
+        orch.run_presweep(_v27_config(tmp_path), v27=_stub_dispatch())
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.parametrize("bad", [0, -2, 1.5, "2", True, None])
+def test_a_bad_injected_perpage_worker_count_is_refused_before_planning(tmp_path, monkeypatch, bad):
+    _no_planning(monkeypatch)
+    with pytest.raises(ValueError, match="perpage_workers"):
+        orch.run_presweep(_v27_config(tmp_path), v27=_stub_dispatch(perpage_workers=bad))
+    assert not (tmp_path / "runs").exists()
+
+
+def test_the_worker_settings_are_recorded_in_the_manifest_and_not_in_the_instrument(tmp_path, monkeypatch):
+    """Both effective worker counts go to the manifest (procedural block, outside ``config`` and
+    ``run_pipeline``); the bound instrument id is the one the serial settings bind."""
+    from g3o.run.presweep import perpage_inputs_v27 as pin
+
+    monkeypatch.setenv(pin.WORKERS_ENV, "2")
+    run_dir, bound, _instrument, world = _world_run(tmp_path)
+    orch.run_v27_dispatch(run_dir, ["sample"], "scraped", _dispatch(world, perpage_workers=3))
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest[planning.V27_PARALLELISM_KEY] == {"input_workers": 2, "perpage_workers": 3}
+    assert manifest[planning.RUN_PIPELINE_KEY] == {"pipeline_version": PIPELINE_V27,
+                                                   "instrument_id": bound.instrument_id}
+    assert "worker" not in json.dumps(manifest.get("config", {}))

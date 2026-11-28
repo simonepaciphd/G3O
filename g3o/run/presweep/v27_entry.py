@@ -252,8 +252,9 @@ def follow_fetch(config: Any) -> Callable[[str], Any]:
 
 #: Environment variable: how many institutions the v2.7 per-page stage codes at once
 #: (``run_perpage_v27(workers=...)``). Procedural only (every value produced equals the serial
-#: run's), so it is not run identity: it is not in the config snapshot, the manifest or the
-#: instrument binding, and a run may be resumed under another value. Unset: 1 (serial).
+#: run's), so it is not run identity: it is not in the config snapshot or the instrument binding,
+#: and a run may be resumed under another value; each session records its effective value as
+#: procedural metadata (``planning.V27_PARALLELISM_KEY`` in the manifest). Unset: 1 (serial).
 PERPAGE_WORKERS_ENV_VAR = "G3O_V27_PERPAGE_WORKERS"
 
 

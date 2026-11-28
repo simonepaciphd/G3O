@@ -344,3 +344,41 @@ def test_worker_count_must_be_a_positive_integer(tmp_path, monkeypatch, value):
 def test_worker_count_default(monkeypatch):
     monkeypatch.delenv(WORKERS_ENV, raising=False)
     assert pin.prepass_workers() == pin.DEFAULT_PREPASS_WORKERS == 3
+
+
+def test_memoised_inputs_are_built_on_the_calling_thread_under_parallel_per_page_workers(tmp_path, monkeypatch):
+    """Combined head: the per-page stage's thread pool (``G3O_V27_PERPAGE_WORKERS``) draws the
+    default builder's :class:`PerPageInputs` on the calling thread only, so the in-RAM memo is never
+    touched by a worker thread; the run pass is served from the memo (nothing recomputed) and each
+    ``_InstitutionPass`` receives exactly the serial build's institution, in input order."""
+    import threading
+
+    from g3o.run.presweep import stage_perpage_v27 as sp
+
+    ref = _serial(tmp_path, SCRAPED_ML)
+    run_dir = _run_dir(tmp_path)
+    built = pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)
+    list(built)  # the require_complete pass fills the memo
+    calls = _count_builds(monkeypatch)
+    memo_threads: list[str] = []
+    fields = pin.PerPageInputs._fields
+
+    def recorded(self, *a):
+        memo_threads.append(threading.current_thread().name)
+        return fields(self, *a)
+
+    monkeypatch.setattr(pin.PerPageInputs, "_fields", recorded)
+    seen: list[tuple[object, str]] = []
+    lock = threading.Lock()
+
+    def one(inst):
+        with lock:
+            seen.append((inst, threading.current_thread().name))
+        return sp.PerPageMetrics(), None
+
+    sp._run_parallel(run_dir, built, one, 3, sp.PerPageMetrics(), [])
+    caller = threading.current_thread().name
+    assert memo_threads and set(memo_threads) == {caller}
+    assert calls == {"group": 0, "fields": 0}  # memo hits on the run pass
+    assert all(name != caller and name.startswith("perpage_v27") for _, name in seen)
+    _same(sorted((i for i, _ in seen), key=ref.index), ref)

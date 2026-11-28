@@ -51,6 +51,12 @@ from tests.test_e2e_perpage_v27 import (  # noqa: F401 - _paragraph_layout is an
 )
 from tests.test_follow_v27 import FakeFetch, FollowProviders, WorldLeg
 
+from g3o.classify import jev_page_code as jpc
+
+#: The real layout (RC-D-052 overhead guard inside), captured before the e2e fixture's autouse
+#: ``_paragraph_layout`` replaces it for the test's duration.
+_REAL_PLAN_LAYOUT = jpc.plan_layout
+
 COPIES = 4  # x 3 institutions (A, B, C patterns) + one all-pages-failed institution
 
 
@@ -520,3 +526,35 @@ def test_worker_count_is_not_part_of_the_instrument_or_the_config_snapshot():
 
     assert "worker" not in inspect.getsource(instrument_binding._prepare)
     assert not any("perpage_workers" in f for f in presweep_config.PresweepConfig.__dataclass_fields__)
+
+
+#: One page per copy whose request cannot fit any text (the RC-D-052 per-page overhead guard).
+OVERSIZED = {"p2k0", "b1k1", "p3k2", "b2k3"}
+
+
+def test_parallel_overhead_guard_page_failures_equal_serial(tmp_path, monkeypatch):
+    """Interaction of RC-D-052 with the parallel pass: a page the real ``plan_layout`` guard fails
+    (``PageFailed(jev_request_overhead_over_limit)``, recorded by ``run_page_code_stage`` inside a
+    worker's deferred attrition buffer) is recorded exactly as in the serial run: same ledger lines in
+    the same order, same failed pages, holds and outputs."""
+    paragraph = jpc.plan_layout  # the autouse fixture's paragraph layout
+
+    def layout(page, config, s):
+        if page.page_id in OVERSIZED:  # the real guard, on a fixed part too large for any text
+            return _REAL_PLAN_LAYOUT(replace(page, title="Title " * 40_000), config, s)
+        return paragraph(page, config, s)
+    monkeypatch.setattr(jpc, "plan_layout", layout)
+    runs = _serial_and_parallel(tmp_path)
+    s_dir, s_ready, s_m, s_jev = runs["serial"]
+    p_dir, p_ready, p_m, p_jev = runs["parallel"]
+    assert p_jev.max_active > 1
+    s_led, p_led = attrition.read_records(s_dir), attrition.read_records(p_dir)
+    over = [(r["institution_id"], r["url"].rsplit("/", 1)[-1]) for r in s_led
+            if r["reason"] == jpc.OVERHEAD_OVER_LIMIT]
+    assert sorted(pid for _, pid in over) == sorted(OVERSIZED)
+    assert [_strip_times(r) for r in p_led] == [_strip_times(r) for r in s_led]
+    assert _metrics(p_m) == _metrics(s_m) and p_ready == s_ready
+    s_snap, p_snap = _snapshot(s_dir), _snapshot(p_dir)
+    assert sorted(p_snap) == sorted(s_snap)
+    for path in s_snap:
+        assert p_snap[path] == s_snap[path], path
