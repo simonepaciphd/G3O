@@ -42,7 +42,8 @@ SIGNED_NOTE = ("chrome_text holds only excerpts of this page's header and footer
 #: Signed shown_text of chrome_text (item 3a) and the B-Q4 append (item 3b).
 SIGNED_SHOWN = ("verbatim excerpts of the stored chrome_text: every passage within 30 words of the institution's "
                 "name (loose match) or of a contact signal, overlapping passages merged, one passage per line, cut "
-                "at a word boundary to its first 18,000 estimated tokens; followed by extracted emails; the same "
+                "at a word boundary, or at a character when there is none, to its first 18,000 estimated tokens; "
+                "followed by extracted emails; the same "
                 "excerpts accompany every part; omitted if not measured, or if no passage is kept and the page has "
                 "no extracted email; the stored page record keeps the full chrome (RC-D-052)")
 SIGNED_BQ4_APPEND = ('; narrowed by RC-D-052 (PI 2026-11-28 "B with 30 words", "1c, 2a 3a 4a 5b 6a 7b 8b", '
