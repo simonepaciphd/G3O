@@ -65,8 +65,15 @@ spending on coding it could never finish.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import multiprocessing
+import os
+import pickle
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -199,6 +206,118 @@ def _identity(run_dir: Path, row: Mapping[str, Any], inst_id: str) -> dict[str, 
     return {c: stored[c] for c in IDENTITY_COLUMNS}
 
 
+#: The page attributes :func:`_fields_of` reads (through ``group_rendered_pages`` and
+#: :func:`page_source_fields`); the memo fingerprint covers exactly these, so a later pass reuses an
+#: institution's fields only when every input they are computed from is unchanged.
+FIELD_INPUTS = ("url", "text", "fetch_metadata", "metadata_dates")
+#: Environment variable: worker processes for the first pass's A3/A4 computation (1 = serial).
+WORKERS_ENV = "G3O_V27_INPUT_WORKERS"
+DEFAULT_PREPASS_WORKERS = 3
+#: Below this many institutions to compute, the first pass stays serial (a pool costs more to start).
+PARALLEL_MIN_INSTITUTIONS = 64
+_LOG = logging.getLogger(__name__)
+
+
+def prepass_workers() -> int:
+    """The first pass's worker count from :data:`WORKERS_ENV` (unset or blank: :data:`DEFAULT_PREPASS_WORKERS`)."""
+    raw = os.environ.get(WORKERS_ENV, "").strip()
+    if not raw:
+        return DEFAULT_PREPASS_WORKERS
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise ValueError(f"{WORKERS_ENV}={raw!r}: expected a positive integer (1 = serial)")
+    return n
+
+
+def _fields_of(inst_id: str, ids: Sequence[str], pages: Sequence[Any]) -> list[PageSourceFields]:
+    """One institution's :class:`PageSourceFields`, in page order (A4 grouping over its pages, then A1-A3)."""
+    grouping = group_rendered_pages(dict(zip(ids, pages, strict=True)), institution_id=inst_id)
+    return [page_source_fields(p, grouping, i) for i, p in zip(ids, pages, strict=True)]
+
+
+def _fingerprint(inst_id: str, ids: Sequence[str], pages: Sequence[Any]) -> bytes:
+    """BLAKE2b of everything :func:`_fields_of` reads (:data:`FIELD_INPUTS`).
+
+    ``repr`` of plain values and of pydantic models is complete and deterministic within one
+    interpreter version, which is all the in-memory memo needs (it is never persisted).
+    """
+    doc = repr((inst_id, list(ids), [tuple(getattr(p, a) for a in FIELD_INPUTS) for p in pages]))
+    return hashlib.blake2b(doc.encode("utf-8", "surrogatepass"), digest_size=32).digest()
+
+
+_WORKER_SCRAPED: Any = None
+
+
+def _worker_init(scraped_blob: bytes) -> None:
+    global _WORKER_SCRAPED
+    _WORKER_SCRAPED = pickle.loads(scraped_blob)
+
+
+def _worker_fields(inst_id: str) -> tuple[bytes, bytes] | None:
+    """In a pool worker: read one institution's stored pages and compute its fields.
+
+    Returns ``(fingerprint, pickled fields)``. The main process uses them only when the
+    fingerprint equals that of the pages it read itself; otherwise, or on any worker error,
+    it computes them serially, so every exception is raised by the serial code, in order.
+    """
+    pages = list(_WORKER_SCRAPED.get(inst_id) or ())
+    if not pages:
+        return None
+    ids = [url_hash(p.url) for p in pages]
+    return _fingerprint(inst_id, ids, pages), pickle.dumps(_fields_of(inst_id, ids, pages),
+                                                           pickle.HIGHEST_PROTOCOL)
+
+
+class _Prefetch:
+    """The first pass's bounded process pool: institutions submitted in sample order, a window ahead."""
+
+    def __init__(self, inst_ids: Sequence[str], scraped_blob: bytes, workers: int) -> None:
+        ctx = multiprocessing.get_context("spawn")  # one start method everywhere; never forks a threaded parent
+        self._pool = ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=_worker_init,
+                                         initargs=(scraped_blob,))
+        self._ids, self._next, self._window = list(inst_ids), 0, workers * 4
+        self._futures: dict[str, Future[Any]] = {}
+        self.broken = False
+
+    def _fill(self) -> None:
+        while not self.broken and self._next < len(self._ids) and len(self._futures) < self._window:
+            inst_id = self._ids[self._next]
+            self._next += 1
+            if inst_id not in self._futures:
+                self._futures[inst_id] = self._pool.submit(_worker_fields, inst_id)
+
+    def result(self, inst_id: str) -> tuple[bytes, bytes] | None:
+        """The worker's result for ``inst_id``, or ``None`` (not submitted, worker error, broken pool)."""
+        self._fill()
+        fut = self._futures.pop(inst_id, None)
+        if fut is None:
+            return None
+        try:
+            got = fut.result()
+        except BrokenProcessPool:
+            if not self.broken:
+                _LOG.warning("v2.7 inputs pre-pass: worker pool broke; computing the rest serially")
+            self.broken = True
+            return None
+        except Exception:  # noqa: BLE001 -- recomputed serially by the caller, which raises it there
+            return None
+        self._fill()
+        return got
+
+    def skip(self, inst_id: str) -> None:
+        """Drop ``inst_id``'s pending result (the main process read no page for it)."""
+        fut = self._futures.pop(inst_id, None)
+        if fut is not None:
+            fut.cancel()
+        self._fill()
+
+    def close(self) -> None:
+        self._pool.shutdown(wait=True, cancel_futures=True)
+
+
 class PerPageInputs(Iterable[pp.PerPageInstitution]):
     """The default builder's output: lazy and re-iterable, one institution at a time.
 
@@ -208,34 +327,88 @@ class PerPageInputs(Iterable[pp.PerPageInstitution]):
     institution's page text is live at a time. Re-iterable so a cheap first pass
     (:func:`require_complete`, which keeps no page text) can refuse incomplete
     inputs, and every builder error, before the per-page stage's first paid call;
-    the second pass then feeds the stage. Each pass re-reads the artifacts.
+    the second pass then feeds the stage. Each pass re-reads the artifacts and
+    rebuilds every ``PageInput``, page key and identity check.
+
+    Speed (procedural; no value changes): the :class:`PageSourceFields` (A3 lingua and A4
+    MinHash, nearly all of the build time) are kept per institution once computed, pickled
+    (no page text), with a fingerprint of the page inputs they come from
+    (:data:`FIELD_INPUTS`). A later pass reuses them only when the pages it read give the same
+    fingerprint, and otherwise recomputes them as before. The first pass may compute them
+    ahead in a bounded process pool (``workers``, :func:`prepass_workers`); every check and
+    every exception stays in this process, in sample order: a worker's result is only a
+    precomputed value, used when its fingerprint matches.
     """
 
     def __init__(self, run_dir: Path, sample: Sequence[Mapping[str, Any]], scraped: Mapping[str, Any],
-                 run_id: str, uids: Mapping[str, str]) -> None:
+                 run_id: str, uids: Mapping[str, str], workers: int = 1) -> None:
         self._run_dir, self._sample, self._scraped = run_dir, sample, scraped
         self._run_id, self._uids = run_id, uids
+        self._workers = workers
+        self._memo: dict[str, tuple[bytes, bytes]] = {}
+
+    def _prefetch(self) -> _Prefetch | None:
+        if self._workers < 2:
+            return None
+        todo: list[str] = []
+        queued: set[str] = set()
+        for row in self._sample:
+            try:
+                inst_id = institution_record(dict(row))["institution_id"]
+            except Exception:  # noqa: BLE001 -- the pass itself raises it when it reaches this row
+                break
+            if inst_id not in self._memo and inst_id not in queued:  # a repeat is served from the memo
+                queued.add(inst_id)
+                todo.append(inst_id)
+        if len(todo) < PARALLEL_MIN_INSTITUTIONS:
+            return None
+        try:
+            blob = pickle.dumps(self._scraped, pickle.HIGHEST_PROTOCOL)
+        except Exception as exc:  # noqa: BLE001 -- e.g. an injected mapping that cannot cross processes
+            _LOG.warning("v2.7 inputs pre-pass: scraped pages not picklable (%s); serial", exc)
+            return None
+        return _Prefetch(todo, blob, self._workers)
+
+    def _fields(self, inst_id: str, ids: list[str], pages: list[Any],
+                prefetch: _Prefetch | None) -> list[PageSourceFields]:
+        fp = _fingerprint(inst_id, ids, pages)
+        hit = self._memo.get(inst_id)
+        if (hit is None or hit[0] != fp) and prefetch is not None:
+            hit = prefetch.result(inst_id)
+        if hit is not None and hit[0] == fp:
+            self._memo[inst_id] = hit
+            return pickle.loads(hit[1])
+        fields = _fields_of(inst_id, ids, pages)  # the serial path: raises exactly as before
+        self._memo[inst_id] = (fp, pickle.dumps(fields, pickle.HIGHEST_PROTOCOL))
+        return fields
 
     def __iter__(self) -> Iterator[pp.PerPageInstitution]:
         run_dir, uids = self._run_dir, self._uids
-        for row in self._sample:
-            inst_id = institution_record(dict(row))["institution_id"]
-            pages = list(self._scraped.get(inst_id) or ())  # ScrapedPages parses on access: read once
-            if not pages:  # ruling 37 a: skipped here; its outcome is decided from the run folder, as v2.5
-                continue
-            if inst_id not in uids:
-                raise MissingUpstreamError("run manifest (institution_uids)", [inst_id])
-            inputs = [page_input(p, row, institution_id=inst_id) for p in pages]
-            ids = [i.page_id for i in inputs]
-            if len(set(ids)) != len(ids):
-                raise ValueError(f"{inst_id}: two stored pages share a URL (page_id = url_hash(url))")
-            grouping = group_rendered_pages(dict(zip(ids, pages, strict=True)), institution_id=inst_id)
-            specs = [pp.PageSpec(i, pp.PageUpstream(followed=False,  # searched (ruling 61 a)
-                                                    page_fields=page_source_fields(p, grouping, i.page_id)))
-                     for i, p in zip(inputs, pages, strict=True)]
-            identity = _identity(run_dir, row, inst_id)
-            yield pp.PerPageInstitution(self._run_id, uids[inst_id], identity, identity["country"], specs,
-                                        pp.InstitutionUpstream(independence_groups=None, merged_values=None))
+        prefetch = self._prefetch()
+        try:
+            for row in self._sample:
+                inst_id = institution_record(dict(row))["institution_id"]
+                pages = list(self._scraped.get(inst_id) or ())  # ScrapedPages parses on access: read once
+                if not pages:  # ruling 37 a: skipped here; its outcome is decided from the run folder, as v2.5
+                    if prefetch is not None:
+                        prefetch.skip(inst_id)
+                    continue
+                if inst_id not in uids:
+                    raise MissingUpstreamError("run manifest (institution_uids)", [inst_id])
+                inputs = [page_input(p, row, institution_id=inst_id) for p in pages]
+                ids = [i.page_id for i in inputs]
+                if len(set(ids)) != len(ids):
+                    raise ValueError(f"{inst_id}: two stored pages share a URL (page_id = url_hash(url))")
+                fields = self._fields(inst_id, ids, pages, prefetch)
+                specs = [pp.PageSpec(i, pp.PageUpstream(followed=False,  # searched (ruling 61 a)
+                                                        page_fields=f))
+                         for i, f in zip(inputs, fields, strict=True)]
+                identity = _identity(run_dir, row, inst_id)
+                yield pp.PerPageInstitution(self._run_id, uids[inst_id], identity, identity["country"], specs,
+                                            pp.InstitutionUpstream(independence_groups=None, merged_values=None))
+        finally:
+            if prefetch is not None:
+                prefetch.close()
 
 
 def build_perpage_inputs(run_dir: Path, sample: Sequence[Mapping[str, Any]], scraped: Mapping[str, Any],
@@ -255,7 +428,8 @@ def build_perpage_inputs(run_dir: Path, sample: Sequence[Mapping[str, Any]], scr
     run_id = manifest.get("run_id")
     if not run_id:
         raise MissingUpstreamError("run manifest (run_id)", [str(run_dir)])
-    return PerPageInputs(run_dir, sample, scraped, str(run_id), institution_uid_map(run_dir))
+    return PerPageInputs(run_dir, sample, scraped, str(run_id), institution_uid_map(run_dir),
+                         workers=prepass_workers())
 
 
 #: The ``PageSourceFields`` values the T-015 assembler reads, with the item each must carry.
@@ -344,6 +518,7 @@ def default_perpage_inputs(run_dir: Path, sample: Sequence[Mapping[str, Any]], s
     return build_perpage_inputs(run_dir, sample, scraped, bound, instrument)
 
 
-__all__ = ["IDENTITY_COLUMNS", "MISSING_PRODUCERS", "VALUES_MISSING", "PageSourceFields",
+__all__ = ["DEFAULT_PREPASS_WORKERS", "FIELD_INPUTS", "IDENTITY_COLUMNS", "MISSING_PRODUCERS",
+           "VALUES_MISSING", "WORKERS_ENV", "PageSourceFields", "prepass_workers",
            "PerPageInputs", "build_perpage_inputs", "default_perpage_inputs",
            "page_input", "page_source_fields", "rendered_page_input", "require_complete"]
