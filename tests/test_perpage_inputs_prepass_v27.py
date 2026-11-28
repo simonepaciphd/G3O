@@ -302,6 +302,31 @@ def test_unpicklable_scraped_falls_back_to_serial(tmp_path, monkeypatch):
     assert calls["group"] == 2
 
 
+def test_prefetch_submits_each_institution_once(tmp_path, monkeypatch):
+    """A sample row repeated later is served from the memo; submitting it again would leave an unread
+    result holding a slot of the pool's window for the rest of the pass."""
+    seen = {}
+
+    class Capture:
+        def __init__(self, inst_ids, blob, workers):
+            seen["ids"] = list(inst_ids)
+
+        def result(self, inst_id):
+            return None
+
+        def skip(self, inst_id):
+            pass
+
+        def close(self):
+            pass
+
+    _parallel(monkeypatch)
+    monkeypatch.setattr(pin, "_Prefetch", Capture)
+    rows = [*ROWS, ROWS[0]]
+    list(pin.build_perpage_inputs(_run_dir(tmp_path), rows, SCRAPED_ML))
+    assert len(seen["ids"]) == len(set(seen["ids"])) == len(ROWS)
+
+
 def test_small_samples_stay_serial(tmp_path, monkeypatch):
     monkeypatch.setenv(WORKERS_ENV, "3")
     calls = _count_builds(monkeypatch)

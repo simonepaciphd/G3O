@@ -351,12 +351,14 @@ class PerPageInputs(Iterable[pp.PerPageInstitution]):
         if self._workers < 2:
             return None
         todo: list[str] = []
+        queued: set[str] = set()
         for row in self._sample:
             try:
                 inst_id = institution_record(dict(row))["institution_id"]
             except Exception:  # noqa: BLE001 -- the pass itself raises it when it reaches this row
                 break
-            if inst_id not in self._memo:
+            if inst_id not in self._memo and inst_id not in queued:  # a repeat is served from the memo
+                queued.add(inst_id)
                 todo.append(inst_id)
         if len(todo) < PARALLEL_MIN_INSTITUTIONS:
             return None
