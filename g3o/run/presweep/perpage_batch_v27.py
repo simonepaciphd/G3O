@@ -79,6 +79,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
@@ -400,6 +401,9 @@ class BatchExtractor:
         self._submit_error: Exception | None = None  # a failed mid-wave submission, raised by run_waves
         self.batches_submitted = 0
         self.results_collected = 0
+        # The per-page stage may run institutions on several threads (``run_perpage_v27(workers=N)``): the
+        # queue, the store and the chunk budget change under this lock. A live call is made outside it.
+        self._lock = threading.RLock()
 
     # --- the extract_fn seam --------------------------------------------------
 
@@ -413,7 +417,10 @@ class BatchExtractor:
         the request journal takes the first it has not journaled yet."""
         from g3o.extract.anthropic_client import ExtractorResult
 
-        return [ExtractorResult(**r) for r in self.store.results.get(request_hash(job), [])]
+        key = request_hash(job)
+        with self._lock:
+            stored = list(self.store.results.get(key, []))
+        return [ExtractorResult(**r) for r in stored]
 
     def batch_owns(self, job: Any) -> bool:
         """Whether ``job`` waits for a batch and was never sent live: queued or in flight. The PI ruling
@@ -421,17 +428,23 @@ class BatchExtractor:
         journaled it, which the journal checks itself (its ``peek``): a result already consumed never
         lets the request go live a second time."""
         key = request_hash(job)
-        return key in self.store.queued or key in self.store.in_flight_keys()
+        with self._lock:
+            return key in self.store.queued or key in self.store.in_flight_keys()
 
     def __call__(self, job: Any) -> Any:
         """Called by the request journal only when it holds no unconsumed stored result for ``job``."""
         key = request_hash(job)
-        if key in self.store.in_flight_keys():
-            raise BatchDeferred(job.custom_id, key, "in flight")
-        if not self.batchable(job) or too_big_for_batch(job):
-            # a request over the per-request byte guard is never cut: it is sent live, as before. It is
-            # never queued, so the 98 b / 105 b guards treat it as any live call.
-            return self.live_fn(job)
+        with self._lock:  # the checks in their original order; only the live call is made outside the lock
+            if key in self.store.in_flight_keys():
+                raise BatchDeferred(job.custom_id, key, "in flight")
+            if self.batchable(job) and not too_big_for_batch(job):
+                self._queue(job, key)  # raises BatchDeferred
+        # a request over the per-request byte guard is never cut: it is sent live, as before. It is
+        # never queued, so the 98 b / 105 b guards treat it as any live call.
+        return self.live_fn(job)
+
+    def _queue(self, job: Any, key: str) -> None:
+        """Queue ``job`` for this wave's batch (under the lock); always raises :class:`BatchDeferred`."""
         if key in self._sent:  # sent once by this invocation and answered: asked again on the next run
             raise BatchDeferred(job.custom_id, key, "sent this run; asked again on the next run")
         clash = self._wave_cids.get(job.custom_id)
