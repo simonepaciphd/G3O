@@ -42,6 +42,7 @@ that needs them. A missing jev or extractor key is refused here, before any work
 """
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import fields
@@ -249,6 +250,27 @@ def follow_fetch(config: Any) -> Callable[[str], Any]:
     )
 
 
+#: Environment variable: how many institutions the v2.7 per-page stage codes at once
+#: (``run_perpage_v27(workers=...)``). Procedural only (every value produced equals the serial
+#: run's), so it is not run identity: it is not in the config snapshot or the instrument binding,
+#: and a run may be resumed under another value; each session records its effective value as
+#: procedural metadata (``planning.V27_PARALLELISM_KEY`` in the manifest). Unset: 1 (serial).
+PERPAGE_WORKERS_ENV_VAR = "G3O_V27_PERPAGE_WORKERS"
+
+
+def perpage_workers() -> int:
+    """The per-page stage's worker count from :data:`PERPAGE_WORKERS_ENV_VAR` (unset or empty: 1).
+
+    Read when the dispatch is built; anything but a positive integer is refused (``ValueError``)
+    before any work."""
+    raw = (os.getenv(PERPAGE_WORKERS_ENV_VAR) or "").strip()
+    if not raw:
+        return 1
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"{PERPAGE_WORKERS_ENV_VAR}={raw!r}: must be a positive integer (1 = serial)")
+    return int(raw)
+
+
 def build_v27_dispatch(config: Any, credentials: ResolvedCredentials) -> Any:
     """The ``V27Dispatch`` of a v2.7 run with no injected one, from config and the resolved credentials.
 
@@ -280,8 +302,10 @@ def build_v27_dispatch(config: Any, credentials: ResolvedCredentials) -> Any:
         entail_fn=x35_entail_fn(settings, credentials),
         perpage_inputs=perpage_inputs_builder(config),
         follow_fetch=follow_fetch(config),
+        perpage_workers=perpage_workers(),
     )
 
 
-__all__ = ["LazyExtractor", "LazyJevAsk", "LazyX35", "anthropic_sdk_client", "build_v27_dispatch", "follow_fetch",
-           "perpage_inputs_builder", "runtime_settings", "x35_entail_fn"]
+__all__ = ["PERPAGE_WORKERS_ENV_VAR", "LazyExtractor", "LazyJevAsk", "LazyX35", "anthropic_sdk_client",
+           "build_v27_dispatch", "follow_fetch", "perpage_inputs_builder", "perpage_workers", "runtime_settings",
+           "x35_entail_fn"]

@@ -33,6 +33,7 @@ from g3o.run.presweep.config import (
 from g3o.run.presweep.planning import (
     plan_run,
     record_run_pipeline,
+    record_v27_parallelism,
     update_manifest_llm_provenance,
 )
 from g3o.run.presweep.records import institution_record
@@ -339,6 +340,10 @@ class V27Dispatch:
       path, ``no_batch``, unless it names a mode.
     - ``batch_client``: ``submit_batch`` / ``batch_status`` / ``batch_results``
       (``AnthropicExtractorClient``), required by a batched mode.
+    - ``perpage_workers``: institutions the per-page stage codes at once
+      (``run_perpage_v27(workers=...)``; procedural, every value equals the serial
+      run's). The production entry reads ``G3O_V27_PERPAGE_WORKERS``
+      (``v27_entry.perpage_workers``); default 1, serial.
     """
 
     settings: Any
@@ -349,6 +354,7 @@ class V27Dispatch:
     follow_fetch: Callable[[str], Any] | None = None
     extractor_mode: str = "no_batch"
     batch_client: Any = None
+    perpage_workers: int = 1
 
 
 def _require_v27_dispatch(v27: V27Dispatch | None) -> V27Dispatch:
@@ -383,6 +389,14 @@ def _require_v27_dispatch(v27: V27Dispatch | None) -> V27Dispatch:
             "pipeline_version='v2.7' needs the injected calls (V27Dispatch: jev_ask_fn, "
             "extract_fn, entail_fn, settings); there is no default client"
         )
+    # Procedural worker counts (outputs equal the serial run's): refused here, before planning and any
+    # spend, rather than where each is first used (the per-page stage; the default builder's first pass).
+    workers = v27.perpage_workers
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ValueError(f"v2.7 dispatch: perpage_workers={workers!r} must be a positive integer (1 = serial)")
+    from g3o.run.presweep.perpage_inputs_v27 import prepass_workers
+
+    prepass_workers()  # G3O_V27_INPUT_WORKERS
     missing = [name for name in ("jev_ask_fn", "extract_fn", "entail_fn")
                if not callable(getattr(v27, name))]
     if missing:
@@ -643,6 +657,10 @@ def run_v27_dispatch(
     # Only once the providers are built (QA4 M2 c): a run refused above leaves no 2.7
     # run_pipeline block (nor storage_contract) in its manifest.
     record_run_pipeline(run_dir, pipeline_version=PIPELINE_V27, instrument_id=bound.instrument_id)
+    from g3o.run.presweep.perpage_inputs_v27 import prepass_workers
+
+    # Procedural metadata of this session (not config, not the instrument binding).
+    record_v27_parallelism(run_dir, input_workers=prepass_workers(), perpage_workers=v27.perpage_workers)
     build_inputs = v27.perpage_inputs
     if build_inputs is None:  # D1 a: the default builder over the stored scrape artifacts
         from g3o.run.presweep.perpage_inputs_v27 import default_perpage_inputs
@@ -677,7 +695,7 @@ def run_v27_dispatch(
         result = run_perpage_v27(
             run_dir, _same_pages(institutions, page_keys), ask_fn=v27.jev_ask_fn, providers=providers,
             page_config=bound.page_config, activity_config=bound.activity_config,
-            instrument=instrument, follow=follow,
+            instrument=instrument, follow=follow, workers=v27.perpage_workers,
         )
         waves.append(result[1])
         return result

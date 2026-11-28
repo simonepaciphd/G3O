@@ -301,6 +301,23 @@ def record_run_pipeline(run_dir: Path, *, pipeline_version: str, instrument_id: 
     return block
 
 
+#: Manifest key of a v2.7 session's procedural worker counts (``G3O_V27_INPUT_WORKERS``,
+#: ``G3O_V27_PERPAGE_WORKERS``). Outside ``config`` (so not in ``config_hash`` or the resume
+#: guard) and outside ``run_pipeline`` (so not in the instrument binding); a resume may run under
+#: other values, and the manifest rewrite on resume drops the key until this session records its own.
+V27_PARALLELISM_KEY = "v27_parallelism"
+
+
+def record_v27_parallelism(run_dir: Path, *, input_workers: int, perpage_workers: int) -> dict[str, int]:
+    """Record this session's effective v2.7 worker counts in ``manifest.json`` (procedural only)."""
+    path = run_dir / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    block = {"input_workers": input_workers, "perpage_workers": perpage_workers}
+    manifest[V27_PARALLELISM_KEY] = block
+    _write_manifest_atomic(path, manifest)
+    return block
+
+
 def write_run_layout(
     config: PresweepConfig,
     sample: list[dict[str, Any]],

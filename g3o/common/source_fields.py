@@ -748,14 +748,22 @@ def checked_source_type(typing: SourceTyping, support: SupportResult, *,
     """The classifier-typed ``source_type`` after its T-024 check (PI ruling 95 a): the value is the
     check's (``support.value``: a ``downgraded_*`` check gives the item's ``downgrade_target``,
     ``unknown``), with the support record attached. ``support`` must be the check of the deciding
-    part's answer (``typing.outcome``)."""
+    part's answer (``typing.outcome``).
+
+    A deciding answer below the 0.8 bar (``outcome.failed``; first_section entered it as its downgrade
+    target, so every part failed) keeps the combined value whatever its check, as
+    :func:`g3o.classify.jev_page_code.finalize_page` fails a part on the bar or on a downgrade; its check
+    is of jev's own answer at that part (the record's chosen value), not of the combined one (wave-6 smoke
+    defect, PI ruling s43 1 a)."""
     v = vocab or default_vocab()
     if typing.typed_by != "classifier" or typing.outcome is None:
         raise ValueError("only a classifier-typed source_type is support-checked")
     o = typing.outcome
-    if (support.item_id, support.chunk_id, support.original_value) != (SOURCE_TYPE, o.part_id, str(o.value)):
+    below_bar = bool(getattr(o, "failed", False))
+    answer = _deciding_answer(typing) if below_bar else str(o.value)
+    if (support.item_id, support.chunk_id, support.original_value) != (SOURCE_TYPE, o.part_id, answer):
         raise ValueError("source_type support is not the check of the deciding part's answer")
-    value = str(support.value)
+    value = str(o.value) if below_bar else str(support.value)
     if value not in (*v.source_type_codes, *v.missing_tokens(SOURCE_TYPE)):
         raise ValueError(f"source_type value {value!r} after the support check is not a signed code")
     fv = typing.field
@@ -763,6 +771,22 @@ def checked_source_type(typing: SourceTyping, support: SupportResult, *,
                              support=support, detail=dict(fv.detail))
     return SourceTyping(field_value, typed_by=typing.typed_by, outcome=o, records=typing.records,
                         result=typing.result)
+
+
+def _deciding_answer(typing: SourceTyping) -> str:
+    """jev's own answer at the deciding part of a residual typing: the chosen value of the part's one live
+    classifier record (the temporary part answer aside)."""
+    from g3o.common.part_combine import NOT_COVERED
+
+    if typing.result is None:
+        raise ValueError("a residual source_type typing without its stored result")
+    part = typing.outcome.part_id
+    found = {str(r.chosen_value) for r in typing.result.records
+             if r.coder_type == "classifier" and r.item_id == SOURCE_TYPE and r.chunk_id == part
+             and r.chosen_value != NOT_COVERED}
+    if len(found) != 1:
+        raise ValueError(f"source_type: {len(found)} answers at the deciding part {part!r}")
+    return found.pop()
 
 
 def source_type_label(typing: SourceTyping, *, vocab: SourceVocab | None = None) -> str:

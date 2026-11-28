@@ -53,7 +53,7 @@ def make_page(*, page_id="P1", verdict="confirms_activity", codes=(), page_compl
         page_id=page_id, institution_id="inst-1", institution_name="Town of Example",
         url="https://example.gov/civicbot", title="CivicBot", text=text, chunks=chunks,
         codes=tuple(codes), verdict=verdict, page_complete=page_complete,
-        chrome_text=chrome, links=links, has_metadata_date=has_date,
+        chrome_text=chrome, chrome_shown=chrome, links=links, has_metadata_date=has_date,  # RC-D-052: shown = sent
     )
 
 
