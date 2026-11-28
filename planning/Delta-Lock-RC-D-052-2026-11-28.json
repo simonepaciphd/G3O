@@ -2,25 +2,29 @@
  "format": "g3o-approved-delta-application-v1",
  "delta": "RC-D-052",
  "approval": "Simone Paci, 2026-11-28 chat: 1a, signed off (final text with the 1 a edge clause: the 18,000-token backstop cuts at the last word boundary before the cap, or at a character when there is none; RULINGS-1128 s51); rule 2026-11-28 chat: B with 30 words; 1c, 2a 3a 4a 5b 6a 7b 8b; wait 8 I approve the ai version (s49); O-1 to O-7: all as rec (s50)",
- "lock": "not locked: the PI's words approve and sign off the final text; no lock was given. SPEC status APPROVED, joint re-lock pending. Delta-Lock-RC-D-051-2026-11-25.json stays the current lock record and is not moved to archive/records/.",
+ "lock": "Simone Paci, 2026-11-28 chat: \"1 confirmed, 2 lock once filled\" (RULINGS-1128.md s54: 1 = runtime file v27-runtime-wave6b.json sha256 b1641f9fec245abca74b05c51cbf49a6d60c950c5f6a35512284eaf0a682f1c4 confirmed; 2 = lock RC-D-052 once the [AFTER-BUILD] values are filled, given in advance for that condition). Values filled in f8d4567 (2026-11-28T22:16:31Z) and checked before the lock; lock applied 2026-11-28T22:23:00.943191+00:00. SPEC v001.35 LOCKED with PLAN and RESOURCES; this record is the current lock record; Delta-Lock-RC-D-051-2026-11-25.json moved to archive/records/.",
  "recorded_by": "integrator session 20261128-claude-v2-9918e7bffc5e1043 (Claude Code, claude-opus-5-5), sole governance writer, applied by a helper subagent of that session; DEC-012 a",
+ "locked_by": "helper subagent (Claude Code, claude-opus-5-5) of the 2026-11-28 integrator session, sole governance writer (DEC-012 a); session id as recorded at the approval, not re-verified at the lock",
  "recorded_at": "2026-11-28T16:44:04.771677+00:00",
+ "locked_at": "2026-11-28T22:23:00.943191+00:00",
  "baseline": "RC-BL-001 retained",
- "SPEC_version": "v001.35 (APPROVED; re-lock pending)",
+ "SPEC_version": "v001.35 (LOCKED 2026-11-28)",
  "RESOURCES_version": "unchanged by RC-D-052",
  "preimages": "none kept: the prior state is commit 1d894c9 of this branch",
- "superseded_lock": "none (not a re-lock)",
+ "superseded_lock": "archive/records/Delta-Lock-RC-D-051-2026-11-25.json",
  "artifacts": {
-  "SPEC.md": "99ee1b52de20d7beace51fbc79b8d233f1a0edde3956951c36462450529a3457",
-  "PLAN.md": "b5c5be8ff6b6f637ba218bb3caf47b5f24978652ef31251be2ca000aa0cbb08d",
+  "SPEC.md": "29e3cf1d4dfb185079863870cf631cfaf7b94a292bf9dbbcf897ad0a31b0dc32",
+  "PLAN.md": "fce8aeb403deecc1ab1eba6646eeb1c2ebb49848e4ce67b4df455d0d69b6f3c8",
   "RESOURCES.md": "006c755dea855ddb0309c2b70c9ae4739b55055b8324da3391023bbe2817e9e9",
-  "CHANGELOG.md": "fcad9799fcf1342f453228cec19062d62a61602905d44d25c2655c418d7322be",
-  "deltas/RC-D-052.md": "2e64cf0789ffb7497a0f100c3fbddd4516fe98c398591a667a0039c17f66dd81"
+  "CHANGELOG.md": "a16945c16faa754560b9da9c5c5625acb8b16c89d6bd16d7b31a2f9bdf0be4ac",
+  "Plan-Labels.json": "cb1538fd9b9b79507288aaefa20ce3c95d1a8cf124f6fac923c84ade8f9e6683",
+  "page/Plan-Visual.html": "1374ba2484592076b5130ba1a9687df7dcba21c726d98f5709465b7e267ff1f6",
+  "deltas/RC-D-052.md": "37aaad3a2e0f2d979f323c9c528ff2be4d9ec92c289e647994f657eb13c2ceaa"
  },
  "checks": {
-  "plan_viewer": "--check: 0 errors; 10 existing untyped warnings (ok); W-STALE-LABELS on SPEC.md, PLAN.md (labels pass and page rebuild belong to the re-lock; Plan-Labels.json and page/Plan-Visual.html not changed)",
-  "size_bytes_SPEC_RESOURCES_PLAN": 595201,
-  "id_diff": "no stable ID removed or added; R-002 text replaced in place; one history row, one SPEC section, one PLAN overlay paragraph and three Progress lines added",
+  "plan_viewer": "--check: 0 errors; 10 existing untyped warnings (ok); labels pass (source hashes and date refreshed, no label added) and page rebuilt at the lock (--built 2026-11-28)",
+  "size_bytes_SPEC_RESOURCES_PLAN": 595931,
+  "id_diff": "against the lock commit 1d894c9: no stable ID removed or added; R-002 text replaced in place; one history row, one SPEC section, one PLAN overlay paragraph and four Progress lines added (T-021, T-075 x2, T-076); no shared task contract and no detail layer in this plan",
   "signed_text_check": "R-002 replacement, the new SPEC section, shown_text, the B-Q4 record and the coder/extractor sentence equal FINAL-TEXT-for-signoff.md byte for byte except the 1 a clause (', or at a character when there is none,' after 'cut at a word boundary' in R-002, the section and shown_text) and the section heading's [DATE]/[APPROVAL] filled",
   "chrome_window_words": 30,
   "chrome_backstop_tokens": 18000,
@@ -32,25 +36,28 @@
   "page_question_set": "b66d1f4b45f18181ebbfd9a270618500cebf3b2400261dbbd7da3b300b1a46aa on 36f2c79 (sha256 of canonical_json(load_set(\"page\")), as instrument_binding builds question_hashes; the same computation gives the RC-D-051 record's c8bc33513496614d232e4ed0f42e0dacc395ce385af1221a919c8bf0d319b20e on a86b658; moves: chrome_note, shown_text, B-Q4)",
   "page_json_sha256": "e207bd13ca65a5c1f744f84edaf07cf3742099dbc7ee9466e9589df1a1d57287 (g3o/classify/questions/v27/page.json, committed blob on 36f2c79, LF)",
   "extractor_text_pin": "d26a88ce987af2bef69a03346bb8db5a1a2f994c1b3dd532e1a3a7150b57a609 (O-2 a; g3o/extract/request_v27.py on 36f2c79 sends the constant CHROME_NOTE imported from chrome_filter, byte-identical to the coder sentence, immediately before the <chrome> block and only when that block is present; the code holds no separate pin constant for it)",
-  "activity_institution_residual_question_sets": "activity e9da93df6dd74713e7f33f681ad7bca95fbbb1ddf94cd38fa9fd4207f5a7157c, institution 4780cab330a78096af2325f51d24c1943936a60fe3320a799b2e740478d4bcc4 on 36f2c79: unchanged, same values as RC-D-051 record. Residual (source_type_residual) MOVED: 8b6892c607262c5c5f84d590c4fcb6c5691560948e91421abca86a4d93a653eb on 36f2c79 (RC-D-051 record: acdbb76c8cf185274d3e5809f856b72b25cab4bef9b6469b9f411c00acb0dbb7 on a86b658, reproduced by the same computation); the move comes from fc1dea0 (source_type fix; g3o/common/source_fields.py is equal on a86b658 and c422f0b and changes only in fc1dea0), not from RC-D-052. FLAG for the integrator.",
+  "activity_institution_residual_question_sets": "activity e9da93df6dd74713e7f33f681ad7bca95fbbb1ddf94cd38fa9fd4207f5a7157c, institution 4780cab330a78096af2325f51d24c1943936a60fe3320a799b2e740478d4bcc4 on 36f2c79: unchanged, same values as RC-D-051 record. Residual (source_type_residual) MOVED: 8b6892c607262c5c5f84d590c4fcb6c5691560948e91421abca86a4d93a653eb on 36f2c79 (RC-D-051 record: acdbb76c8cf185274d3e5809f856b72b25cab4bef9b6469b9f411c00acb0dbb7 on a86b658, reproduced by the same computation); the move comes from fc1dea0 (source_type fix; g3o/common/source_fields.py is equal on a86b658 and c422f0b and changes only in fc1dea0), not from RC-D-052. Confirmed by the integrator at the lock: the residual set hash moves in the same landing (PR #203, head 36f2c79) because fc1dea0 landed there, not because of RC-D-052; this lock record pins the new value 8b6892c6….",
   "pass1_pass2_system_prompts_x35_stage6_quote": "unchanged, same values as RC-D-051 record (recomputed from the built texts on 36f2c79 and a86b658): pass1 2c702f9f3190cc540929ec56418c811a58e0e7bcfbbd181975c80f1d3e19b9f4, pass2 fbb438f572b33ffe159edcda04afc3f85cadd2e8d35da7508b4e2462e59ce197, Stage 6 quote system prompt a0aff38c37963928d4bc6f64c87b48b4eaf9b563137a9e6910e18ceae8897ec9; pins STAGE6_QUOTE_SHA256 898194903d3a0c733bb4f59d9b420423388afda48eb740e666de578320f04483 and X35_INSTRUCTION_APPROVED_SHA256 6f048d6018bba9cb8ebc9027a45ece29a80b8b9de5ae19173d3f67580900861c unchanged (no diff in g3o/validate/ or g3o/extract/x35_client.py, a86b658..36f2c79); the sentence goes in the request message, not the system prompt",
   "signed_codebook": "64a8a2d808a3eb6c4583d7c65d1a9068e557785fdb17ed11e7ffd99e4ebe7dc5 (r18, unchanged)",
   "package": "package-sha256:255e91376fbbdef2632d7254e1e1ad65ca7824317c017ef1cad789bc671db940 (droplet post-deploy check 2026-11-28 about 22:15Z, doctor_ok true; equal to the local recompute over the committed tree of 36f2c79, 201 files)",
-  "runtime_file": "v27-runtime-wave6b.json, sha256 b1641f9fec245abca74b05c51cbf49a6d60c950c5f6a35512284eaf0a682f1c4 (the wave-6 runtime 8e49b2f7452e9ef079fec4d504754d4bbb4d9babc0a855525559185fde7ffe3f with \"; RC-D-052 (chrome excerpts for the contact items; per-page overhead guard; PI 2026-11-28, chat \\\"1a, signed off\\\")\" added to approval_reference; PI ruling RULINGS-1128.md s53 item 4; value from the droplet check, not recomputed locally; PI confirmation pending)",
+  "runtime_file": "v27-runtime-wave6b.json, sha256 b1641f9fec245abca74b05c51cbf49a6d60c950c5f6a35512284eaf0a682f1c4 (the wave-6 runtime 8e49b2f7452e9ef079fec4d504754d4bbb4d9babc0a855525559185fde7ffe3f with \"; RC-D-052 (chrome excerpts for the contact items; per-page overhead guard; PI 2026-11-28, chat \\\"1a, signed off\\\")\" added to approval_reference; PI ruling RULINGS-1128.md s53 item 4; value from the droplet check, not recomputed locally; confirmed by the PI 2026-11-28 (s54: \"1 confirmed\"))",
   "instrument_id": "c9c10d1c58ca2b31847a362caee8861e9090b9fbbfa6590b93a7427bde262b1d on 36f2c79 with that runtime file (droplet post-deploy check 2026-11-28 about 22:15Z, doctor_ok true; not recomputed locally)",
   "landing_head": "36f2c79f30796f710db286c6c5cbda4ba9a595f4 (merge of PR #203, reclass/wave6-combined-20261128 at caf18a8 into c422f0b: fc1dea0 source_type fix, acf590c/82c9455 pre-pass, d0b5caa parallel, af3ad57 RC-D-052, a1b415f/0ba3ef5/caf18a8; merged 2026-11-28 21:45:31Z (admin merge), deployed 22:10:56Z; RC-D-052 Co-landing)",
-  "tests": "GitHub CI run 46189114061 on caf18a8 (tree equal to 36f2c79): test (3.12) pass 19m06s (full suite), codebook pass, wheel-install pass; coverage still in progress, no result (started 21:17:15Z, in_progress at 22:14Z; PR merged before it finished); no Cloud Build run (PI 2026-11-28 \"a, rely on GitHub checks\"). The mapping of test plan 1-18 to tests was not re-checked here."
+  "tests": "GitHub CI run 46189114061 on caf18a8 (tree equal to 36f2c79): test (3.12) pass 19m06s (full suite), codebook pass, wheel-install pass; coverage pending at lock time (gh pr checks 203 at 2026-11-28T22:22Z: coverage pending; started 21:17:15Z, in_progress at 22:14Z; PR merged before it finished); test (3.12) full suite passed; no Cloud Build run (PI 2026-11-28 \"a, rely on GitHub checks\"). The mapping of test plan 1-18 to tests was not re-checked here.",
+  "residual_question_set": "source_type_residual; 8b6892c607262c5c5f84d590c4fcb6c5691560948e91421abca86a4d93a653eb on 36f2c79f30796f710db286c6c5cbda4ba9a595f4 (moved from acdbb76c8cf185274d3e5809f856b72b25cab4bef9b6469b9f411c00acb0dbb7 on a86b658, the RC-D-051 lock value, by the source_type fix fc1dea0 in the same landing, not by RC-D-052)"
  },
  "notes": [
   "USER-DECISION: contradicts RC-D-024 item 1 and SPEC R-002 (full stored chrome verbatim); R-002 restated in place.",
   "Ruling 97 b: narrow exception by PI 6 a (a page whose fixed request part is over budget fails as a page).",
   "No g3o/ file is changed by this landing. Wave-6 holds (76 institutions) are not released by this delta.",
   "After-build fill (2026-11-28): the PLAN.md and deltas/RC-D-052.md hashes under artifacts are refreshed for the filled instrument id and the new T-075 Progress line (prior values 6c528379… and 50523ba7…, commit 64938bd).",
-  "The RC-D-051 lock record listed a pending 'clean SPEC rewrite, v001.35'; that number is used here by RC-D-052, so the rewrite takes the next free version."
+  "The RC-D-051 lock record listed a pending 'clean SPEC rewrite, v001.35'; that number is used here by RC-D-052, so the rewrite takes the next free version.",
+  "Lock (2026-11-28): the RC-D-052 delta application record becomes the lock record of SPEC v001.35; values recorded at the approval are kept; status, lock fields, artifacts and checks updated; deltas/RC-D-052.md E6/E7 filled and the E4 quoted PLAN lines re-quoted with double backticks (markdown only, text unchanged)."
  ],
  "pending": [
-  "PI re-lock of SPEC v001.35 with PLAN and RESOURCES; then the labels pass, page rebuild, and this record's successor at the top of planning/ with RC-D-051's moved to archive/records/.",
-  "Build values filled 2026-11-28 from the deployed head 36f2c79 (droplet check about 22:15Z and local recompute); PI confirmation of the runtime file sha256 b1641f9f… pending; final status of the GitHub coverage job pending; the residual question-set move (fc1dea0) to be confirmed by the integrator.",
-  "Push of this governance branch (owner-run); no push/merge/deploy/paid calls by agent."
+  "Final status of the GitHub coverage job on run 46189114061 (pending at lock time); a failure is reported to the PI, not inferred as acceptance.",
+  "Push of this governance branch (owner-run); no push/merge/deploy/paid calls by agent.",
+  "GitHub issue to the API maintainer, procurement and text-detection notices: carried from the RC-D-051 lock.",
+  "The clean SPEC rewrite takes the next free version (v001.36 or later), its own delta."
  ]
 }
