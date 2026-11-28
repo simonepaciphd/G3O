@@ -1,0 +1,55 @@
+{
+ "format": "g3o-approved-delta-application-v1",
+ "delta": "RC-D-052",
+ "approval": "Simone Paci, 2026-11-28 chat: 1a, signed off (final text with the 1 a edge clause: the 18,000-token backstop cuts at the last word boundary before the cap, or at a character when there is none; RULINGS-1128 s51); rule 2026-11-28 chat: B with 30 words; 1c, 2a 3a 4a 5b 6a 7b 8b; wait 8 I approve the ai version (s49); O-1 to O-7: all as rec (s50)",
+ "lock": "not locked: the PI's words approve and sign off the final text; no lock was given. SPEC status APPROVED, joint re-lock pending. Delta-Lock-RC-D-051-2026-11-25.json stays the current lock record and is not moved to archive/records/.",
+ "recorded_by": "integrator session 20261128-claude-v2-9918e7bffc5e1043 (Claude Code, claude-opus-5-5), sole governance writer, applied by a helper subagent of that session; DEC-012 a",
+ "recorded_at": "2026-11-28T16:44:04.771677+00:00",
+ "baseline": "RC-BL-001 retained",
+ "SPEC_version": "v001.35 (APPROVED; re-lock pending)",
+ "RESOURCES_version": "unchanged by RC-D-052",
+ "preimages": "none kept: the prior state is commit 1d894c9 of this branch",
+ "superseded_lock": "none (not a re-lock)",
+ "artifacts": {
+  "SPEC.md": "99ee1b52de20d7beace51fbc79b8d233f1a0edde3956951c36462450529a3457",
+  "PLAN.md": "6c52837924195ff4d00581453c2078fdb048fe898416d28d8b481b33d89c0e83",
+  "RESOURCES.md": "006c755dea855ddb0309c2b70c9ae4739b55055b8324da3391023bbe2817e9e9",
+  "CHANGELOG.md": "fcad9799fcf1342f453228cec19062d62a61602905d44d25c2655c418d7322be",
+  "deltas/RC-D-052.md": "50523ba79cd61bc2f6dd47ef85eaf4b00d81c795e9e3152623ea1d4b9958af01"
+ },
+ "checks": {
+  "plan_viewer": "--check: 0 errors; 10 existing untyped warnings (ok); W-STALE-LABELS on SPEC.md, PLAN.md (labels pass and page rebuild belong to the re-lock; Plan-Labels.json and page/Plan-Visual.html not changed)",
+  "size_bytes_SPEC_RESOURCES_PLAN": 595201,
+  "id_diff": "no stable ID removed or added; R-002 text replaced in place; one history row, one SPEC section, one PLAN overlay paragraph and three Progress lines added",
+  "signed_text_check": "R-002 replacement, the new SPEC section, shown_text, the B-Q4 record and the coder/extractor sentence equal FINAL-TEXT-for-signoff.md byte for byte except the 1 a clause (', or at a character when there is none,' after 'cut at a word boundary' in R-002, the section and shown_text) and the section heading's [DATE]/[APPROVAL] filled",
+  "chrome_window_words": 30,
+  "chrome_backstop_tokens": 18000,
+  "backstop_cut": "last word boundary at or before the cap (step-2 words: a character in scripts written without word spaces); at a character when there is none (PI 1 a, 2026-11-28)",
+  "attrition_reason_new": "jev_request_overhead_over_limit",
+  "chrome_status_new": "no_excerpt",
+  "coder_sentence_sha256": "d26a88ce987af2bef69a03346bb8db5a1a2f994c1b3dd532e1a3a7150b57a609 (UTF-8, no trailing newline; computed from the signed text; [AFTER-BUILD]: equal to the built constant)",
+  "chrome_filter_module_sha256": "[AFTER-BUILD]",
+  "page_question_set": "[AFTER-BUILD] (moves: chrome_note, shown_text, B-Q4)",
+  "page_json_sha256": "[AFTER-BUILD]",
+  "extractor_text_pin": "[AFTER-BUILD] (O-2 a; the same sentence before the <chrome> block)",
+  "activity_institution_residual_question_sets": "[AFTER-BUILD] (expected unchanged from the RC-D-051 record)",
+  "pass1_pass2_system_prompts_x35_stage6_quote": "[AFTER-BUILD] (expected unchanged from the RC-D-051 record: the sentence goes in the request message, not the system prompt)",
+  "signed_codebook": "64a8a2d808a3eb6c4583d7c65d1a9068e557785fdb17ed11e7ffd99e4ebe7dc5 (r18, unchanged)",
+  "package": "[AFTER-BUILD]",
+  "runtime_file": "[AFTER-BUILD]",
+  "instrument_id": "[AFTER-BUILD]",
+  "landing_head": "[AFTER-BUILD] (one head with fc1dea0 and the speed fixes; RC-D-052 Co-landing)",
+  "tests": "[AFTER-BUILD] (test plan 1-18 of deltas/RC-D-052.md; full suite on the landing head)"
+ },
+ "notes": [
+  "USER-DECISION: contradicts RC-D-024 item 1 and SPEC R-002 (full stored chrome verbatim); R-002 restated in place.",
+  "Ruling 97 b: narrow exception by PI 6 a (a page whose fixed request part is over budget fails as a page).",
+  "No g3o/ file is changed by this landing. Wave-6 holds (76 institutions) are not released by this delta.",
+  "The RC-D-051 lock record listed a pending 'clean SPEC rewrite, v001.35'; that number is used here by RC-D-052, so the rewrite takes the next free version."
+ ],
+ "pending": [
+  "PI re-lock of SPEC v001.35 with PLAN and RESOURCES; then the labels pass, page rebuild, and this record's successor at the top of planning/ with RC-D-051's moved to archive/records/.",
+  "Build on a local branch (test plan first), full suite, package hash, instrument id: fill the [AFTER-BUILD] values.",
+  "Push of this governance branch (owner-run); no push/merge/deploy/paid calls by agent."
+ ]
+}
