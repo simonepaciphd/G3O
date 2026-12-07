@@ -402,3 +402,28 @@ def test_lazy_x35_refuses_an_empty_key(key):
 
     with pytest.raises(ValueError, match="non-empty Anthropic API key"):
         v27_entry.LazyX35(key, "claude-haiku-5-5", "stated")  # type: ignore[arg-type]
+
+
+def test_x35_transient_error_response_is_retried(monkeypatch):
+    """The wave-6b 529 crash (2026-12-05): an overloaded X35 call is asked again, bounded."""
+    from g3o.extract import anthropic_client as ac
+
+    class Overloaded(Exception):
+        status_code = 529
+        request_id = "req_529"
+
+    waits: list[int] = []
+    monkeypatch.setattr(ac, "_retry_sleep", waits.append)
+    client, sdk = _client(Overloaded(), _message({"answer": "true", "probability": 0.9}))
+
+    def create(**params: Any) -> Any:
+        sdk.params.append(params)
+        reply = sdk.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    sdk.messages = SimpleNamespace(create=create)
+    answer, usage = client.entail_with_usage(QUESTION, WINDOW)
+    assert answer.value == "true" and usage == USAGE
+    assert len(sdk.params) == 2 and sdk.params[0] == sdk.params[1] and waits == [1]
