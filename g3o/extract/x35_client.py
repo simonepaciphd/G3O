@@ -38,7 +38,7 @@ import math
 from typing import Any
 
 from g3o.common.support_check import Entailment
-from g3o.extract.anthropic_client import build_params, result_from_message
+from g3o.extract.anthropic_client import build_params, create_message, result_from_message
 
 #: RULED (PI ruling Q159 a, 2026-11-16): ``"stated"``, the probability the model states in
 #: its structured output (:data:`X35_OUTPUT_SCHEMA`); R-081's X35 bar applies to it. None
@@ -165,7 +165,7 @@ class AnthropicX35Client:
 
     def entail_with_usage(self, question: str, text: str) -> tuple[Entailment, dict[str, Any] | None]:
         """One X35 call: the answer and the response's own ``usage`` (journaled per request)."""
-        message = self._client.messages.create(**self.params(question, text))
+        message = create_message(self._client, self.params(question, text), what="x35")
         result = result_from_message("x35", message, request_id=getattr(message, "_request_id", None))
         if not result.success or result.text is None:
             kind = (result.error or {}).get("type")

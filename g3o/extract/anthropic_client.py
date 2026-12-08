@@ -36,10 +36,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import random
 import re
+import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
+
+_log = logging.getLogger(__name__)
 
 EXTRACTOR_MODEL = "claude-haiku-5-5"
 EXTRACTOR_EFFORT = "medium"
@@ -231,6 +236,54 @@ def split_for_batches(
     return batches, refused
 
 
+#: HTTP statuses of an Anthropic error *response* that are retried by :func:`create_message`:
+#: 429 rate limit, 500/502/503/504 server errors, 529 overloaded. Each is an error response,
+#: not a message, so the attempt produced no output and nothing to journal (PI ruling
+#: 135 a keeps ``max_retries=0`` on the SDK so no *billed* attempt is retried unrecorded).
+#: A connection error or timeout (no response at all) is deliberately not retried here: the
+#: request may have been processed, so it still stops the stage as before (131.1 b).
+TRANSIENT_STATUSES: frozenset[int] = frozenset({429, 500, 502, 503, 504, 529})
+#: Total attempts of one Messages call (the first plus retries) before the error is raised.
+TRANSIENT_MAX_ATTEMPTS = 8
+#: Cap on one backoff wait, in seconds (exponential 2, 4, 8, ... plus jitter, capped here).
+TRANSIENT_BACKOFF_MAX = 60.0
+
+
+def is_transient(exc: BaseException) -> bool:
+    """True for an SDK status error whose HTTP status is in :data:`TRANSIENT_STATUSES`.
+
+    Duck-typed on ``status_code`` (``anthropic.APIStatusError`` carries it) so the SDK is
+    not imported here; ``anthropic.OverloadedError`` (529) is not an ``InternalServerError``
+    subclass in anthropic 2.3.0, so a class-based check on 5xx alone would miss it."""
+    status = getattr(exc, "status_code", None)
+    return isinstance(status, int) and not isinstance(status, bool) and status in TRANSIENT_STATUSES
+
+
+def _retry_sleep(attempt: int) -> None:
+    """Jittered exponential backoff before retry ``attempt`` (1-based). Module-level so tests patch it."""
+    time.sleep(min(TRANSIENT_BACKOFF_MAX, float(2 ** attempt) + random.random()))
+
+
+def create_message(client: Any, params: dict[str, Any], *, what: str = "messages.create") -> Any:
+    """``client.messages.create(**params)``, retrying a transient error response with bounded backoff.
+
+    At most :data:`TRANSIENT_MAX_ATTEMPTS` attempts; the last transient error is re-raised
+    unchanged, so the caller's existing handling (the stage stops, Q199.3 a) applies on
+    exhaustion. Any other exception is raised at once. Each retry is logged with the status
+    and the error's request id."""
+    for attempt in range(1, TRANSIENT_MAX_ATTEMPTS + 1):
+        try:
+            return client.messages.create(**params)
+        except Exception as exc:
+            if not is_transient(exc) or attempt == TRANSIENT_MAX_ATTEMPTS:
+                raise
+            _log.warning("%s: transient %s %s (request_id=%s); retry %d of %d", what,
+                         getattr(exc, "status_code", None), type(exc).__name__,
+                         getattr(exc, "request_id", None), attempt, TRANSIENT_MAX_ATTEMPTS - 1)
+            _retry_sleep(attempt)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 class AnthropicExtractorClient:
     """Thin wrapper over an ``anthropic.Anthropic`` client (sync + batches)."""
 
@@ -243,7 +296,7 @@ class AnthropicExtractorClient:
 
     # -- sync (testing legs: T-002, T-041, T-072) -------------------------
     def create(self, job: ExtractorJob) -> ExtractorResult:
-        message = self._client.messages.create(**job.params)
+        message = create_message(self._client, job.params, what=f"extractor {job.custom_id}")
         return result_from_message(job.custom_id, message, request_id=getattr(message, "_request_id", None))
 
     # -- batch (full runs) --------------------------------------------------
@@ -291,6 +344,9 @@ __all__ = [
     "DEFAULT_MAX_REQUEST_BYTES",
     "DEFAULT_MAX_TOKENS",
     "SYNC_MAX_TOKENS",
+    "TRANSIENT_BACKOFF_MAX",
+    "TRANSIENT_MAX_ATTEMPTS",
+    "TRANSIENT_STATUSES",
     "EXTRACTOR_EFFORT",
     "EXTRACTOR_MODEL",
     "AnthropicExtractorClient",
@@ -298,6 +354,8 @@ __all__ = [
     "ExtractorResult",
     "batch_request_id",
     "build_params",
+    "create_message",
+    "is_transient",
     "make_custom_id",
     "params_bytes",
     "result_from_message",

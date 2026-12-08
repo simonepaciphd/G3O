@@ -109,7 +109,11 @@ def anthropic_sdk_client(api_key: str) -> Any:
 
     ``max_retries=0`` (PI ruling 135 a): no SDK-internal retry, so every attempt is either
     journaled or raised to its caller; a retried, possibly billed attempt never goes
-    unrecorded. A raised SDK error (``anthropic.APIError``: a 401, 429 or 5xx) is neither a
+    unrecorded. A transient error *response* (429, 500/502/503/504, 529: no message, so
+    nothing billed or journaled) is retried with bounded backoff above the SDK by
+    ``g3o.extract.anthropic_client.create_message`` for the extractor and X35 sync calls;
+    the error below is the one left once those attempts are exhausted. A raised SDK error
+    (``anthropic.APIError``: a 401, 429 or 5xx) is neither a
     ``RuntimeError`` nor a ``ValueError``, so the stages' per-institution handlers do not
     hold it: it stops the stage (the extractor and X35 alike; an error while submitting a
     Message Batch in ``all_batch``/``mix`` mode stops it after that wave's pass, the rest of

@@ -711,3 +711,72 @@ def test_build_jobs_end_to_end_with_mocked_batch():
     jobs, plans = build_jobs(pages)
     assert len(jobs) == 1 and plans["P1"].needs_request and not plans["P2"].needs_request
     assert jobs[0].metadata["page_id"] == "P1"
+
+
+# -- transient error responses are retried with bounded backoff (wave-6b 529 crash, 2026-12-05) -------------
+
+
+class _StatusError(Exception):
+    """Stands in for ``anthropic.APIStatusError`` (``status_code``, ``request_id``); no SDK import."""
+
+    def __init__(self, status_code, request_id="req_err"):
+        super().__init__(f"Error code: {status_code}")
+        self.status_code, self.request_id = status_code, request_id
+
+
+class _FlakyClient(FakeClient):
+    def __init__(self, errors):
+        super().__init__()
+        self.errors = list(errors)
+
+    def _create(self, **params):
+        self.calls.append(params)
+        if self.errors:
+            raise self.errors.pop(0)
+        return _msg('{"quotes": []}')
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    waits = []
+    monkeypatch.setattr(ac, "_retry_sleep", waits.append)
+    return waits
+
+
+@pytest.mark.parametrize("status", sorted(ac.TRANSIENT_STATUSES))
+def test_transient_error_response_is_retried_then_succeeds(status, no_sleep):
+    fake = _FlakyClient([_StatusError(status), _StatusError(529)])
+    job = ExtractorJob("x27-a", ac.build_params(system="s", user="u", output_schema={}))
+    res = AnthropicExtractorClient(fake).create(job)
+    assert res.success and res.request_id == "req_1"
+    assert len(fake.calls) == 3 and no_sleep == [1, 2]
+    assert fake.calls[0] == fake.calls[2]  # the same request is asked again, unchanged
+
+
+def test_transient_retries_are_bounded_and_the_last_error_is_raised(no_sleep):
+    errors = [_StatusError(529, request_id=f"req_{n}") for n in range(ac.TRANSIENT_MAX_ATTEMPTS)]
+    fake = _FlakyClient(errors)
+    job = ExtractorJob("x27-a", ac.build_params(system="s", user="u", output_schema={}))
+    with pytest.raises(_StatusError) as info:
+        AnthropicExtractorClient(fake).create(job)
+    assert info.value.request_id == f"req_{ac.TRANSIENT_MAX_ATTEMPTS - 1}"
+    assert len(fake.calls) == ac.TRANSIENT_MAX_ATTEMPTS
+    assert no_sleep == list(range(1, ac.TRANSIENT_MAX_ATTEMPTS))
+
+
+@pytest.mark.parametrize("exc", [_StatusError(400), _StatusError(401), _StatusError(413), ValueError("x"),
+                                 TimeoutError("no response")])
+def test_non_transient_errors_are_not_retried(exc, no_sleep):
+    fake = _FlakyClient([exc])
+    job = ExtractorJob("x27-a", ac.build_params(system="s", user="u", output_schema={}))
+    with pytest.raises(type(exc)):
+        AnthropicExtractorClient(fake).create(job)
+    assert len(fake.calls) == 1 and no_sleep == []
+
+
+def test_retry_sleep_is_capped(monkeypatch):
+    slept = []
+    monkeypatch.setattr(ac.time, "sleep", slept.append)
+    ac._retry_sleep(1)
+    ac._retry_sleep(20)
+    assert 2.0 <= slept[0] < 3.0 and slept[1] == ac.TRANSIENT_BACKOFF_MAX
