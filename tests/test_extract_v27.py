@@ -644,6 +644,56 @@ def test_sync_create_reads_text_skips_thinking_and_records_ids():
     assert fake.calls[0]["output_config"]["effort"] == "medium"
 
 
+class _SdkError(Exception):
+    """Shaped like an ``anthropic.APIStatusError`` (status_code, request_id, str = the API message)."""
+
+    def __init__(self, status_code, message, request_id="req_x"):
+        super().__init__(f"Error code: {status_code} - {message}")
+        self.status_code, self.request_id = status_code, request_id
+
+
+class RaisingClient:
+    def __init__(self, exc):
+        self.messages = SimpleNamespace(create=self._create)
+        self.exc, self.calls = exc, 0
+
+    def _create(self, **params):
+        self.calls += 1
+        raise self.exc
+
+
+_TOO_LONG = ("{'type': 'error', 'error': {'type': 'invalid_request_error', "
+             "'message': 'prompt is too long: 2643304 tokens > 1000000 maximum'}}")
+
+
+def test_prompt_too_long_400_becomes_a_failed_result_not_a_stage_stop():
+    """PI chat 2026-12-08 (1 a): the API's context-window refusal holds the institution (C3 a) instead of
+    stopping the stage; wave 6b r20261128T233244Z-3e10 stopped on exactly this 400 on 2026-12-01."""
+    fake = RaisingClient(_SdkError(400, _TOO_LONG, request_id="req_011Chbm3S6"))
+    job = ExtractorJob("x27-a", ac.build_params(system="s", user="u", output_schema={"type": "object"}))
+    res = AnthropicExtractorClient(fake).create(job)
+    assert fake.calls == 1  # asked once: nothing is retried, cut or re-sent here
+    assert not res.success and res.text is None and res.usage is None
+    assert res.custom_id == "x27-a" and res.request_id == "req_011Chbm3S6"
+    assert res.error["type"] == ac.PROMPT_TOO_LONG and res.error["status_code"] == 400
+    assert "2643304 tokens > 1000000 maximum" in res.error["message"]
+
+
+@pytest.mark.parametrize("exc", [
+    _SdkError(400, "{'error': {'type': 'invalid_request_error', 'message': 'messages: field required'}}"),
+    _SdkError(529, "{'error': {'type': 'overloaded_error', 'message': 'Overloaded'}}"),
+    _SdkError(429, "{'error': {'type': 'rate_limit_error', 'message': 'prompt is too long'}}"),
+    ValueError("prompt is too long"),
+])
+def test_every_other_sdk_error_still_stops_the_stage(exc):
+    """Only the context-window 400 is matched: other 400s (wiring errors), 429/529 (ruling 135 a,
+    Q199.3 a) and non-SDK errors propagate unchanged."""
+    job = ExtractorJob("x27-a", ac.build_params(system="s", user="u", output_schema={"type": "object"}))
+    with pytest.raises(type(exc)) as got:
+        AnthropicExtractorClient(RaisingClient(exc)).create(job)
+    assert got.value is exc
+
+
 @pytest.mark.parametrize("stop,err", [("refusal", "refusal"), ("max_tokens", "max_tokens")])
 def test_refusal_and_max_tokens_are_failures(stop, err):
     res = ac.result_from_message("x", _msg("{}", stop=stop))
