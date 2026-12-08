@@ -1760,7 +1760,8 @@ def run_stage6_v27(run_dir: Path, institutions: Iterable[Stage6Institution], *, 
     metrics = Stage6Metrics()
     setup = {"setup_pointer": config.setup_pointer, "configured_model": config.configured_model,
              "coder_version": config.coder_version}
-    institutions = list(institutions)
+    if not isinstance(institutions, Sequence):  # a re-iterable sequence (CompactReady) is walked twice, not copied
+        institutions = list(institutions)
     for inst in institutions:  # ruling 32 b: a malformed row stops the stage before any call is made
         require_identity(inst)
         require_a8_form(inst)
