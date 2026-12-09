@@ -383,3 +383,183 @@ def test_memoised_inputs_are_built_on_the_calling_thread_under_parallel_per_page
     assert calls == {"group": 0, "fields": 0}  # memo hits on the run pass
     assert all(name != caller and name.startswith("perpage_v27") for _, name in seen)
     _same(sorted((i for i, _ in seen), key=ref.index), ref)
+
+
+# ---------------------------------------------------------------------------
+# RC-D-053 (RULINGS-1209 s61 b, c): no second pool for page-less institutions; the persisted memo
+# ---------------------------------------------------------------------------
+
+
+def _deployed(monkeypatch, commit="c" * 40, dirty=False):
+    monkeypatch.setattr(pin.deployment, "deployment_status", lambda check_remote=True: {"commit": commit,
+                                                                                         "dirty": dirty})
+
+
+@pytest.fixture(autouse=True)
+def _not_persisted_by_default(monkeypatch):
+    """Every test here runs as from a dirty checkout (no persisted memo) unless it asks for one, so the
+    counts above do not depend on whether the test tree happens to be clean."""
+    _deployed(monkeypatch, dirty=True)
+
+
+@pytest.fixture
+def persisted(monkeypatch):
+    """A clean deployed commit: the memo is persisted (the default fixture state is a test checkout)."""
+    _deployed(monkeypatch)
+
+
+def _memo_files(run_dir):
+    root = run_dir / pin.MEMO_DIR
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()) if root.exists() else []
+
+
+def test_t16_a_new_process_reads_the_persisted_memo(tmp_path, monkeypatch, persisted):
+    ref = _serial(tmp_path, SCRAPED_ML)
+    run_dir = _run_dir(tmp_path)
+    _same(list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)), ref)
+    files = _memo_files(run_dir)
+    assert [f.split("/", 1)[1] for f in files] == [f"{I1}.bin", f"{I2}.bin"]  # I3 has no page: nothing to keep
+    calls = _count_builds(monkeypatch)
+    fresh = pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)  # another process: an empty in-RAM memo
+    _same(list(fresh), ref)
+    assert calls == {"group": 0, "fields": 0}  # read from disk, nothing recomputed
+    raw = (run_dir / pin.MEMO_DIR / files[0]).read_bytes()
+    header = __import__("json").loads(raw.split(b"\n", 1)[0])
+    assert header["format"] == pin.MEMO_FORMAT and header["inst_id"] == I1 and header["key"]["commit"] == "c" * 40
+    assert set(header["key"]["distributions"]) == set(pin.MEMO_DISTRIBUTIONS) and header["key"]["codebook_sha256"]
+
+
+def _damage(path, how):
+    raw = path.read_bytes()
+    head, blob = raw.split(b"\n", 1)
+    if how == "corrupt":
+        path.write_bytes(b"\x00garbage\xff" + raw[10:])
+    elif how == "truncated":
+        path.write_bytes(raw[: len(raw) // 2])
+    elif how == "fields_sha256":
+        import json as _json
+        doc = _json.loads(head)
+        doc["fields_sha256"] = "0" * 64
+        path.write_bytes(_json.dumps(doc, sort_keys=True).encode() + b"\n" + blob)
+    elif how == "blob":  # a well-formed header over bytes that are not the pickled fields
+        path.write_bytes(head + b"\n" + blob[:-3] + b"xyz")
+
+
+@pytest.mark.parametrize("how", ["corrupt", "truncated", "fields_sha256", "blob"])
+def test_t17_a_damaged_entry_is_recomputed_and_rewritten(tmp_path, monkeypatch, persisted, how):
+    ref = _serial(tmp_path, SCRAPED_ML)
+    run_dir = _run_dir(tmp_path)
+    list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML))
+    path = run_dir / pin.MEMO_DIR / _memo_files(run_dir)[0]
+    _damage(path, how)
+    calls = _count_builds(monkeypatch)
+    _same(list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)), ref)
+    assert calls["group"] == 1  # only the damaged institution, serially
+    calls.update(group=0, fields=0)
+    _same(list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)), ref)
+    assert calls == {"group": 0, "fields": 0}  # rewritten: valid again
+
+
+def test_t17_changed_page_text_misses_by_fingerprint(tmp_path, monkeypatch, persisted):
+    run_dir = _run_dir(tmp_path)
+    list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML))
+    changed = {**SCRAPED_ML, I1: [_page(P_META.url, P_META.text + " Updated.", title=P_META.title,
+                                        metadata_dates=P_META.metadata_dates), *SCRAPED_ML[I1][1:]]}
+    ref = _serial(tmp_path, changed)
+    calls = _count_builds(monkeypatch)
+    _same(list(pin.build_perpage_inputs(run_dir, ROWS, changed)), ref)
+    assert calls["group"] == 1  # I1 recomputed, I2 read from disk
+
+
+@pytest.mark.parametrize("change", ["commit", "lingua", "pydantic", "codebook"])
+def test_t17_a_changed_key_component_is_a_miss(tmp_path, monkeypatch, persisted, change):
+    ref = _serial(tmp_path, SCRAPED_ML)
+    run_dir = _run_dir(tmp_path)
+    list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML))
+    before = _memo_files(run_dir)
+    if change == "commit":
+        _deployed(monkeypatch, commit="d" * 40)
+    elif change == "codebook":
+        monkeypatch.setattr(pin, "_codebook_sha256", lambda: "e" * 64)
+    else:
+        name = {"lingua": "lingua-language-detector", "pydantic": "pydantic"}[change]
+        real = pin._dist_version
+        monkeypatch.setattr(pin, "_dist_version", lambda dist: "0.0.0-other" if dist == name else real(dist))
+    calls = _count_builds(monkeypatch)
+    _same(list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)), ref)
+    assert calls["group"] == 2  # both recomputed under the new key
+    after = _memo_files(run_dir)
+    assert set(before) < set(after) and len(after) == 4  # a new key folder; the old one is left alone
+
+
+@pytest.mark.parametrize("status", [{"commit": "c" * 40, "dirty": True}, {"commit": None, "dirty": None},
+                                    {"commit": "c" * 40, "dirty": None}])
+def test_t17_dirty_or_unknown_commit_reads_and_writes_nothing(tmp_path, monkeypatch, status):
+    ref = _serial(tmp_path, SCRAPED_ML)
+    run_dir = _run_dir(tmp_path)
+    _deployed(monkeypatch)
+    list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML))
+    before = {p: (run_dir / pin.MEMO_DIR / p).read_bytes() for p in _memo_files(run_dir)}
+    _deployed(monkeypatch, **status)
+    calls = _count_builds(monkeypatch)
+    _same(list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)), ref)
+    assert calls["group"] == 2  # nothing read
+    assert {p: (run_dir / pin.MEMO_DIR / p).read_bytes() for p in _memo_files(run_dir)} == before  # nothing written
+    other = _run_dir(tmp_path / "other")
+    list(pin.build_perpage_inputs(other, ROWS, SCRAPED_ML))
+    assert _memo_files(other) == []
+
+
+def test_t17_the_default_test_checkout_does_not_persist(tmp_path, monkeypatch):
+    """Persistence needs a clean deployed commit: an installed package (no git) gets none."""
+    monkeypatch.setattr(pin.deployment, "deployment_status",
+                        lambda check_remote=True: {"commit": None, "dirty": None, "note": "not a git checkout"})
+    assert pin.memo_key() is None
+
+
+def test_t18_a_crash_before_the_replace_leaves_no_entry_used(tmp_path, monkeypatch, persisted):
+    ref = _serial(tmp_path, SCRAPED_ML)
+    run_dir = _run_dir(tmp_path)
+
+    def crash(src, dst):
+        raise OSError("simulated crash between the temporary write and the replace")
+    monkeypatch.setattr(pin.os, "replace", crash)
+    _same(list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)), ref)  # a write error is never a gate
+    monkeypatch.undo()
+    _deployed(monkeypatch)
+    assert not [f for f in _memo_files(run_dir) if f.endswith(".bin")]
+    key_dir = run_dir / pin.MEMO_DIR / pin._memo_digest(pin.memo_key())[:12]
+    key_dir.mkdir(parents=True, exist_ok=True)
+    (key_dir / f"{I1}.bin.tmp.99999").write_bytes(b"partial")  # a crashed writer's leftover: never read
+    calls = _count_builds(monkeypatch)
+    _same(list(pin.build_perpage_inputs(run_dir, ROWS, SCRAPED_ML)), ref)
+    assert calls["group"] == 2 and (key_dir / f"{I1}.bin").exists() and (key_dir / f"{I2}.bin").exists()
+
+
+def test_t19_no_second_pool_for_institutions_with_no_page(tmp_path, monkeypatch):
+    """The run pass after a full first pass starts no pool, even with 64 or more page-less institutions."""
+    inits = []
+
+    class Capture:
+        def __init__(self, inst_ids, blob, workers):
+            inits.append(list(inst_ids))
+
+        def result(self, inst_id):
+            return None
+
+        def skip(self, inst_id):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv(WORKERS_ENV, "2")  # PARALLEL_MIN_INSTITUTIONS stays at its value (64)
+    monkeypatch.setattr(pin, "_Prefetch", Capture)
+    empty = [{**ROWS[2], "master_row_id": str(100 + k)} for k in range(pin.PARALLEL_MIN_INSTITUTIONS + 6)]
+    rows = [*ROWS, *empty]
+    built = pin.build_perpage_inputs(_run_dir(tmp_path), rows, SCRAPED_ML)
+    first = list(built)
+    assert len(inits) == 1 and len(inits[0]) == len(rows)  # the first pass: one pool
+    second = list(built)
+    assert len(inits) == 1  # the run pass: no pool
+    _same(second, first)

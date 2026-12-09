@@ -27,6 +27,7 @@ import argparse
 import contextlib
 import json
 import sys
+import traceback
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -190,6 +191,7 @@ def _cmd_submit(args: argparse.Namespace) -> int:
         # in the run's own `run_failed` event. Printing the class and message here
         # is what the operator reads; the traceback is in the log.
         sys.stderr.write(f"run failed: {type(exc).__name__}: {exc}\n")
+        traceback.print_exception(exc, file=sys.stderr)  # RC-D-053 s61 (a): the full traceback, in the log
         return EXIT_NOT_GREEN
 
     payload = receipt.to_dict()

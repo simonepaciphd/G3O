@@ -84,8 +84,9 @@ BUNDLE_DIRNAME = "bundle"
 
 #: Never uploaded. ``institutions/`` is the live tree the tars replace; the
 #: bundle directory holds files that cannot hash themselves; ``.tmp.`` is an
-#: atomic write caught mid-flight.
-_EXCLUDED_TOP_LEVEL = (INSTITUTIONS_DIRNAME,)
+#: atomic write caught mid-flight. ``_v27_inputs_memo/`` is the persisted v2.7 pre-pass memo (RC-D-053 s61 c;
+#: ``perpage_inputs_v27.MEMO_DIR``): a procedural cache, recomputable, never a run output.
+_EXCLUDED_TOP_LEVEL = (INSTITUTIONS_DIRNAME, "_v27_inputs_memo")
 _EXCLUDED_SUFFIX_MARKERS = (".tmp.",)
 
 #: This leg's own record, for the same reason ``SHA256SUMS`` cannot list itself:
