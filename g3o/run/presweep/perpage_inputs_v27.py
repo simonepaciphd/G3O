@@ -347,6 +347,10 @@ def memo_key() -> dict[str, Any] | None:
     try:
         status = deployment.deployment_status(check_remote=False)
         if not status.get("commit") or status.get("dirty") is not False:
+            # RC-D-053 s74: say why the persisted memo is off (a resume then rebuilds the whole pre-pass)
+            reason = ("no deployed commit (git unavailable or failed)" if not status.get("commit")
+                      else "checkout is dirty" if status.get("dirty") else "dirty state unknown (git failed)")
+            _LOG.warning("v2.7 inputs memo: not persisted (%s); a resume recomputes the pre-pass", reason)
             return None
         versions = {name: _dist_version(name) for name in MEMO_DISTRIBUTIONS}
         codebook = _codebook_sha256()

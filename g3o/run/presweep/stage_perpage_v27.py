@@ -139,9 +139,10 @@ Rules carried here, not decided here:
   held (:data:`TRANSIENT_API_HOLD`) and the stage goes on: the next run asks the request again
   with no PI release (except a PI-released re-ask, whose release 114 b counts as used). After
   :data:`~g3o.extract.transient.TRANSIENT_HOLD_STOP` such holds in a row (input order) the pass
-  stops (:class:`TransientApiOutage`). An extractor request (pass 1 or pass 2) over
+  stops (:class:`TransientApiOutage`); only institutions that attempted an Anthropic call count or reset
+  that run (s72). A timeout on a request over 600,000 characters gets 3 attempts, not 6 (s73). An extractor request (pass 1 or pass 2) over
   :data:`~g3o.extract.anthropic_client.MAX_REQUEST_CHARS` characters is not sent, and one the
-  provider refuses with a 400 "prompt is too long" is not retried: the institution is held
+  provider refuses with a 400 "prompt is too long" or "exceed context limit" (s75) is not retried: the institution is held
   (:data:`OVERSIZE_PAGE`, naming the page), on every later run the same way. Any other provider
   error (408 and 409 included) still stops the stage. Stage 6 is not covered.
 - **Values with no producer here** are explicit inputs (:class:`PageUpstream`,
@@ -838,6 +839,9 @@ class PerPageMetrics:
     verdict_downgrades: dict[str, str] = field(default_factory=dict)
     #: RC-D-053 s57: the held institutions whose hold is :data:`TRANSIENT_API_HOLD` (also in ``held``)
     transient_held: list[str] = field(default_factory=list)
+    #: RC-D-053 s72: extractor / X35 calls of the institution that reached Anthropic, and those that got a live response
+    anthropic_attempted: int = 0
+    anthropic_ok: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -2181,7 +2185,9 @@ class _InstitutionPass:
             metrics.live_requests += journal.live
             metrics.replayed_requests += journal.replayed
             metrics.batched_requests += journal.batched  # PI ruling 134
-            metrics.usage[inst.institution_id] = journal.usage()
+            metrics.usage[inst.institution_id] = {**journal.usage(), **journal.transient_usage()}  # s73 c
+            metrics.anthropic_attempted += journal.anthropic_attempted  # RC-D-053 s72
+            metrics.anthropic_ok += journal.anthropic_ok
         holds = [broken] if broken is not None else [h for st in states for h in st.holds]
         if holds:
             _atomic_write(held_path, canonical_json({"institution_id": inst.institution_id, "held": holds}))
@@ -2435,14 +2441,19 @@ class TransientApiOutage(Exception):  # noqa: N818 - names the stop, as ExtractR
 
 
 def _transient_streak(in_a_row: int, part: PerPageMetrics) -> int:
-    """RC-D-053 s66 (Q4): the count of consecutive :data:`TRANSIENT_API_HOLD` institutions after ``part`` (one
-    institution's metrics); raises :class:`TransientApiOutage` when it reaches the stop."""
-    if not part.transient_held:
-        return 0
-    in_a_row += 1
-    if in_a_row >= tr.TRANSIENT_HOLD_STOP:
-        raise TransientApiOutage(in_a_row, part.transient_held[-1])
-    return in_a_row
+    """RC-D-053 s66 (Q4) as s72 reads it: the count of consecutive :data:`TRANSIENT_API_HOLD` institutions after
+    ``part`` (one institution's metrics); raises :class:`TransientApiOutage` when it reaches the stop.
+
+    Only an institution that attempted an Anthropic call (extractor or X35) in this pass moves the count: a
+    transient hold adds one; one that got at least one live response (and no transient hold) resets it. An
+    institution with no Anthropic attempt (replayed from the journal, no request needed, a T-021 failure, a
+    re-hold without a call, a batch pending) neither adds nor resets. Evaluated in input order by the caller."""
+    if part.transient_held:
+        in_a_row += 1
+        if in_a_row >= tr.TRANSIENT_HOLD_STOP:
+            raise TransientApiOutage(in_a_row, part.transient_held[-1])
+        return in_a_row
+    return 0 if part.anthropic_ok else in_a_row
 
 
 def _clear_held(run_dir: Path, institution_id: str, held_path: Path) -> None:

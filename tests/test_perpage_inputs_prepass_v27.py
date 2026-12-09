@@ -517,6 +517,20 @@ def test_t17_the_default_test_checkout_does_not_persist(tmp_path, monkeypatch):
     assert pin.memo_key() is None
 
 
+@pytest.mark.parametrize(("status", "reason"), [
+    ({"commit": None, "dirty": None}, "no deployed commit"),
+    ({"commit": "abc123", "dirty": True}, "dirty"),
+    ({"commit": "abc123", "dirty": None}, "dirty state unknown"),
+])
+def test_s74_a_disabled_memo_logs_its_reason(monkeypatch, caplog, status, reason):
+    """s74: when the persisted memo is off, one WARNING line says why."""
+    monkeypatch.setattr(pin.deployment, "deployment_status", lambda check_remote=True: status)
+    with caplog.at_level("WARNING", logger=pin.__name__):
+        assert pin.memo_key() is None
+    lines = [r.getMessage() for r in caplog.records if "inputs memo: not persisted" in r.getMessage()]
+    assert len(lines) == 1 and reason in lines[0]
+
+
 def test_t18_a_crash_before_the_replace_leaves_no_entry_used(tmp_path, monkeypatch, persisted):
     ref = _serial(tmp_path, SCRAPED_ML)
     run_dir = _run_dir(tmp_path)

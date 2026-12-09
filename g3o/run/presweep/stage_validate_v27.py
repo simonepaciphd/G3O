@@ -683,6 +683,9 @@ class RequestJournal:
         self.live = 0
         self.replayed = 0
         self.batched = 0  # PI ruling 134: results journaled from a Message Batch
+        #: RC-D-053 s72 (this process only; per-page stage): calls that reached Anthropic / got a live response
+        self.anthropic_attempted = 0
+        self.anthropic_ok = 0
         if path.exists():
             self._load()
 
@@ -931,11 +934,19 @@ class RequestJournal:
         return result
 
     def _transient_call(self, call: Callable[[], Any], kind: str, request: Mapping[str, Any],
-                        prompt: Mapping[str, Any], policy: tr.TransientRetryPolicy | None, custom_id: Any) -> Any:
+                        prompt: Mapping[str, Any], policy: tr.TransientRetryPolicy | None, custom_id: Any,
+                        chars: int = 0) -> Any:
         """``call()`` with RC-D-053's journaled retry (PI ruling s57). Without ``policy`` (Stage 6, PI ruling s66
         Q5) it is ``call()`` exactly. A transient Anthropic error writes one ``kind`` entry (fsynced) per failed
-        attempt BEFORE the wait; the entry is never replayed and never counted (:data:`EXTRACT_TRANSIENT`). Any
-        other exception is raised unchanged. After the last attempt: :class:`TransientApiExhausted`."""
+        attempt BEFORE the wait; the entry is never replayed and never counted (:data:`EXTRACT_TRANSIENT`) and
+        records the request's character count ``chars`` (PI ruling s73 a). A timeout on a request over
+        :data:`~g3o.extract.transient.BIG_REQUEST_CHARS` gets fewer attempts (s73 b,
+        :meth:`~g3o.extract.transient.TransientRetryPolicy.attempts_for`). Any other exception is raised
+        unchanged. After the last attempt: :class:`TransientApiExhausted`.
+
+        PI ruling s72: ``anthropic_attempted`` counts the attempts that reached Anthropic (a response or a
+        transient error) and ``anthropic_ok`` those that got a live response; a replay, a batch deferral or a
+        refusal before sending counts neither."""
         if policy is None:
             return call()
         request_ids: list[str | None] = []
@@ -943,19 +954,25 @@ class RequestJournal:
         while True:
             start = time.monotonic()
             try:
-                return call()
+                result = call()
             except Exception as exc:
                 if not tr.is_transient(exc):
                     raise
-                record = {**tr.error_record(exc), "attempt": attempt, "of": policy.attempts}
+                self.anthropic_attempted += 1
+                allowed = policy.attempts_for(exc, chars)
+                record = {**tr.error_record(exc), "attempt": attempt, "of": allowed, "request_chars": chars}
                 request_ids.append(record["request_id"])
                 self._append(self._slot(kind, request, prompt), record, _elapsed_ms(start))
-                if attempt >= policy.attempts:
+                if attempt >= allowed:
                     key = self._key(dict(request), dict(prompt))
                     raise TransientApiExhausted("extract" if kind == EXTRACT_TRANSIENT else "x35", key, custom_id,
                                                 attempt, exc, request_ids) from exc
                 policy.wait(attempt, exc)
                 attempt += 1
+            else:
+                self.anthropic_attempted += 1
+                self.anthropic_ok += 1
+                return result
 
     def _extract(self, extract_fn: Any, prompt: Mapping[str, Any], *, transient: tr.TransientRetryPolicy | None = None,
                  max_request_chars: int | None = None) -> Any:
@@ -991,7 +1008,7 @@ class RequestJournal:
                 # RC-D-053 s57: a transient Anthropic error is retried, each failed attempt journaled first.
                 try:
                     result = self._transient_call(lambda: call(job), EXTRACT_TRANSIENT, request, prompt, transient,
-                                                  job.custom_id)
+                                                  job.custom_id, request_chars(job.params))
                 except Exception as exc:
                     if max_request_chars is None or not tr.is_prompt_too_long(exc):
                         raise
@@ -1090,7 +1107,7 @@ class RequestJournal:
             usage: dict[str, Any] | None = None
             try:
                 answer, usage = self._transient_call(lambda: ask(question, text), X35_TRANSIENT, request, prompt,
-                                                     transient, None)
+                                                     transient, None, len(question) + len(text))
             except X35ResponseError as exc:  # PI ruling Q169 b: a non-answer, journaled and replayed
                 self.live += 1
                 non_answer = Entailment(X35_NON_ANSWER, None)
@@ -1281,6 +1298,30 @@ class RequestJournal:
                 "extractor_output_tokens": sum(_tokens(r.get("usage"), "output_tokens") for r in extract),
                 "x35_calls": len(recorded("x35")), "x35_failed": len(accounted("x35_failed")),
                 "request_ms": sum(self._elapsed)}
+
+    def transient_usage(self) -> dict[str, int]:
+        """RC-D-053 s73 c: the failed transient attempts journaled (this and earlier runs), apart from
+        :meth:`usage` (which prices only answered calls and is unchanged). ``{}`` when there are none.
+
+        ``transient_attempts`` and ``transient_attempts_<ErrorClass>`` count the attempts. The worst-case
+        UNBILLED upper bound sums ``request_chars`` over the attempts whose billing is ``"unknown"`` (a timeout
+        or connection error: the request may have been processed), taking at most 1 token per character:
+        ``transient_unbilled_tokens_upper_bound_extractor`` / ``_x35`` (input tokens; an attempt journaled
+        before ``request_chars`` was recorded adds 0). Attempts the provider answered with an error status are
+        not billed and add nothing."""
+        out: dict[str, int] = {}
+        for entry in self._accounting:
+            if entry["kind"] not in (EXTRACT_TRANSIENT, X35_TRANSIENT):
+                continue
+            response = entry["response"]
+            out["transient_attempts"] = out.get("transient_attempts", 0) + 1
+            cls = f"transient_attempts_{response.get('error_class') or 'unknown'}"
+            out[cls] = out.get(cls, 0) + 1
+            if response.get("billed") == "unknown":
+                part = "extractor" if entry["kind"] == EXTRACT_TRANSIENT else "x35"
+                key = f"transient_unbilled_tokens_upper_bound_{part}"
+                out[key] = out.get(key, 0) + int(response.get("request_chars") or 0)
+        return dict(sorted(out.items()))
 
 
 # ---------------------------------------------------------------------------

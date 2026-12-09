@@ -29,8 +29,13 @@ TRANSIENT_CAP_S = 300.0
 TRANSIENT_HOLD_STOP = 25
 #: the status codes whose ``retry-after`` header can raise the wait (design 1.3)
 _RETRY_AFTER_STATUSES = frozenset({429, 529})
-#: the provider's message for a request over the context window (RC-D-053 s64)
+#: the provider's messages for a request over the context window (RC-D-053 s64; s75 adds the second wording,
+#: "input length and `max_tokens` exceed context limit ...", also a 400 invalid_request_error)
 PROMPT_TOO_LONG = "prompt is too long"
+CONTEXT_LIMIT_WORDINGS = (PROMPT_TOO_LONG, "exceed context limit", "exceeds the context window")
+#: RC-D-053 s73: a timeout on a request of more than this many characters gets fewer attempts (BIG_TIMEOUT_ATTEMPTS)
+BIG_REQUEST_CHARS = 600_000
+BIG_TIMEOUT_ATTEMPTS = 3
 
 
 def _sdk_names(exc: BaseException) -> set[str]:
@@ -53,12 +58,18 @@ def is_transient(exc: BaseException) -> bool:
     return False
 
 
+def is_timeout(exc: BaseException) -> bool:
+    """RC-D-053 s73: an Anthropic request timeout (``APITimeoutError``: no response before the read timeout)."""
+    return "APITimeoutError" in _sdk_names(exc)
+
+
 def is_prompt_too_long(exc: BaseException) -> bool:
-    """RC-D-053 s64: an Anthropic 400 whose message says the prompt is over the context window."""
+    """RC-D-053 s64 / s75: an Anthropic 400 whose message says the request is over the context window
+    (either of :data:`CONTEXT_LIMIT_WORDINGS`). Narrow: a 400 from the SDK only, never another status."""
     if "APIStatusError" not in _sdk_names(exc) or _status(exc) != 400:
         return False
     text = f"{exc} {getattr(exc, 'message', '')}".lower()
-    return PROMPT_TOO_LONG in text
+    return any(wording in text for wording in CONTEXT_LIMIT_WORDINGS)
 
 
 def billed_hint(exc: BaseException) -> bool | str:
@@ -110,6 +121,15 @@ class TransientRetryPolicy:
         if isinstance(self.attempts, bool) or not isinstance(self.attempts, int) or self.attempts < 1:
             raise ValueError(f"attempts must be a positive integer, got {self.attempts!r}")
 
+    def attempts_for(self, exc: BaseException, chars: int | None) -> int:
+        """RC-D-053 s73: the attempts this failure allows. s73 says a timeout on a request over
+        :data:`BIG_REQUEST_CHARS` characters "is retried at most twice"; read as two retries after the first
+        attempt, :data:`BIG_TIMEOUT_ATTEMPTS` = 3 attempts in all (never more than ``attempts``). Every other
+        transient class, and a timeout on a smaller request, keeps ``attempts``."""
+        if chars is not None and chars > BIG_REQUEST_CHARS and is_timeout(exc):
+            return min(self.attempts, BIG_TIMEOUT_ATTEMPTS)
+        return self.attempts
+
     def delay(self, attempt: int, exc: BaseException | None = None) -> float:
         """The wait after the failed attempt ``attempt`` (1-based)."""
         d = min(self.cap_s, self.base_s * 2 ** (attempt - 1))
@@ -127,9 +147,11 @@ class TransientRetryPolicy:
         return {"attempts": self.attempts, "base_s": self.base_s, "cap_s": self.cap_s, "jitter": "equal",
                 "retry_after_cap_s": self.cap_s, "retry_after_statuses": sorted(_RETRY_AFTER_STATUSES),
                 "transient": "anthropic 429, 5xx (529 included), connection error or timeout with no response",
-                "stop_after_consecutive_holds": TRANSIENT_HOLD_STOP}
+                "stop_after_consecutive_holds": TRANSIENT_HOLD_STOP,
+                "big_request_chars": BIG_REQUEST_CHARS, "big_request_timeout_attempts": BIG_TIMEOUT_ATTEMPTS}
 
 
-__all__ = ["PROMPT_TOO_LONG", "TRANSIENT_ATTEMPTS", "TRANSIENT_BASE_S", "TRANSIENT_CAP_S", "TRANSIENT_HOLD_STOP",
-           "TransientRetryPolicy", "billed_hint", "error_record", "is_prompt_too_long", "is_transient",
+__all__ = ["BIG_REQUEST_CHARS", "BIG_TIMEOUT_ATTEMPTS", "CONTEXT_LIMIT_WORDINGS", "PROMPT_TOO_LONG",
+           "TRANSIENT_ATTEMPTS", "TRANSIENT_BASE_S", "TRANSIENT_CAP_S", "TRANSIENT_HOLD_STOP",
+           "TransientRetryPolicy", "billed_hint", "error_record", "is_prompt_too_long", "is_timeout", "is_transient",
            "request_id_of", "retry_after_s"]

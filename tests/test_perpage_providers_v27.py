@@ -2723,7 +2723,7 @@ def test_t3_extractor_transient_retry_journals_each_attempt_before_the_wait(tmp_
     assert t1["key"] == t2["key"] == lines[2]["key"] and (t1["n"], t2["n"]) == (0, 1) and lines[2]["n"] == 0
     assert t1["response"] == {"error": "OverloadedError: Overloaded", "error_class": "OverloadedError",
                               "status_code": 529, "request_id": "req_overloaded_1", "billed": False,
-                              "attempt": 1, "of": 6}
+                              "attempt": 1, "of": 6, "request_chars": 4}
     assert t2["response"]["attempt"] == 2 and t2["response"]["request_id"] == "req_overloaded_2"
     assert journal.rejections(lines[2]["key"]) == 0 and journal.live == 1
     clean = rt.RequestJournal(tmp_path / "clean.jsonl", {"s": 1})
@@ -3122,8 +3122,10 @@ def test_consecutive_transient_holds_stop_the_pass_at_25_s66(tmp_path, monkeypat
         if int(inst[1:]) < n:  # decided by input position (workers run out of order)
             part.held.append(inst)
             part.transient_held.append(inst)
+            part.anthropic_attempted = 1
         else:
             part.ready.append(inst)
+            part.anthropic_attempted = part.anthropic_ok = 1  # s72: a live response resets the count
         return part, None
     for workers in (1, 4):
         metrics, ready = pp.PerPageMetrics(), []
@@ -3152,3 +3154,146 @@ def test_consecutive_transient_holds_stop_the_pass_at_25_s66(tmp_path, monkeypat
             assert metrics.transient_held == insts[:25]
         else:
             assert err is None and metrics.transient_held == insts[:24] and len(metrics.ready) == 6
+
+
+def _part(kind):
+    """One institution's metrics as s72 reads them: held (transient), live (a response), replay (no call)."""
+    part = pp.PerPageMetrics()
+    if kind == "held":
+        part.held.append("I")
+        part.transient_held.append("I")
+        part.anthropic_attempted = 1
+    elif kind == "live":
+        part.ready.append("I")
+        part.anthropic_attempted = part.anthropic_ok = 1
+    else:  # "replay": journal replay, no request, T-021 failure, batch pending, ...: no Anthropic call
+        part.ready.append("I")
+    return part
+
+
+def test_s72_institutions_with_no_anthropic_call_neither_count_nor_reset():
+    """s72: a replay-heavy sequence. 20 held, 100 replays, 5 held: the 25th hold trips; a live response resets."""
+    in_a_row = 0
+    for _ in range(20):
+        in_a_row = pp._transient_streak(in_a_row, _part("held"))
+    assert in_a_row == 20
+    for _ in range(100):
+        in_a_row = pp._transient_streak(in_a_row, _part("replay"))
+    assert in_a_row == 20  # neither reset nor counted
+    for _ in range(4):
+        in_a_row = pp._transient_streak(in_a_row, _part("held"))
+    assert in_a_row == 24
+    with pytest.raises(pp.TransientApiOutage) as info:
+        pp._transient_streak(in_a_row, _part("held"))
+    assert info.value.count == 25
+    assert pp._transient_streak(24, _part("live")) == 0  # reset only by a live Anthropic response
+    assert pp._transient_streak(24, _part("replay")) == 24
+
+
+def test_s72_the_journal_counts_only_calls_that_reached_anthropic(tmp_path):
+    job = ExtractorJob("cid-s72", {"model": "m", "system": "s", "messages": [{"role": "user", "content": "u"}],
+                                   "output_config": {}}, {})
+    path, prompt = tmp_path / "journal.jsonl", {"extractor_model": "m"}
+    policy = tr.TransientRetryPolicy(sleep=lambda s: None, random=lambda: 0.0)
+    journal = rt.RequestJournal(path, {"s": 1})
+    wrap, _ = journal.seams(prompt, transient=policy, max_request_chars=MAX_REQUEST_CHARS)
+    wrap(fe.Flaky(_ok, [fe.overloaded(1)]))(job)  # one 529, then a response
+    assert (journal.anthropic_attempted, journal.anthropic_ok) == (2, 1)
+    reloaded = rt.RequestJournal(path, {"s": 1})  # a replay is no call
+    reloaded.seams(prompt, transient=policy)[0](lambda j: pytest.fail("asked again"))(job)
+    assert (reloaded.anthropic_attempted, reloaded.anthropic_ok, reloaded.replayed) == (0, 0, 1)
+    held = rt.RequestJournal(tmp_path / "held.jsonl", {"s": 1})
+    with pytest.raises(rt.TransientApiExhausted):
+        held.seams(prompt, transient=policy)[0](fe.Flaky(_ok, [fe.overloaded(n) for n in range(6)]))(job)
+    assert (held.anthropic_attempted, held.anthropic_ok) == (6, 0)
+
+
+def _big_job(cid, chars):
+    return ExtractorJob(cid, {"model": "m", "system": "s", "messages": [{"role": "user", "content": "x" * chars}],
+                              "output_config": {}}, {})
+
+
+def test_s73_transient_lines_record_request_chars_x35_too(tmp_path):
+    job = _big_job("cid-s73a", 1234)
+    path, prompt = tmp_path / "journal.jsonl", {"extractor_model": "m", "x35_model": "m"}
+    policy = tr.TransientRetryPolicy(sleep=lambda s: None, random=lambda: 0.0)
+    journal = rt.RequestJournal(path, {"s": 1})
+    wrap, wrap_x35 = journal.seams(prompt, transient=policy, max_request_chars=MAX_REQUEST_CHARS)
+    wrap(fe.Flaky(_ok, [fe.overloaded(1)]))(job)
+    wrap_x35(fe.Flaky(lambda q, t: TRUE, [fe.APIConnectionError()]))("question", "text")
+    by_kind = {e["kind"]: e["response"] for e in _journal_lines(path) if e["kind"].endswith("_transient")}
+    assert by_kind["extract_transient"]["request_chars"] == request_chars(job.params) >= 1234
+    assert by_kind["x35_transient"]["request_chars"] == len("question") + len("text")
+
+
+@pytest.mark.parametrize(("chars", "error", "attempts"), [
+    (600_001, "timeout", 3),   # big request, timeout: first attempt + two retries
+    (600_000, "timeout", 6),   # not over the line
+    (900_000, "overloaded", 6),  # big request, another transient class
+    (900_000, "connection", 6),  # big request, a connection error that is not a timeout
+])
+def test_s73_attempt_cap_for_timeouts_on_big_requests(tmp_path, monkeypatch, chars, error, attempts):
+    job = _big_job("cid-s73b", 10)
+    slept = []
+    journal = rt.RequestJournal(tmp_path / "j.jsonl", {"s": 1})
+    wrap, _ = journal.seams({"extractor_model": "m"}, transient=tr.TransientRetryPolicy(
+        sleep=slept.append, random=lambda: 0.0), max_request_chars=None)
+    make = {"timeout": fe.APITimeoutError, "overloaded": lambda: fe.overloaded(1),
+            "connection": fe.APIConnectionError}[error]
+    monkeypatch.setattr(rt, "request_chars", lambda params: chars)  # the journal reads the size through this name
+    with pytest.raises(rt.TransientApiExhausted) as info:
+        wrap(fe.Flaky(_ok, [make() for _ in range(6)]))(job)
+    assert info.value.attempts == attempts and len(slept) == attempts - 1  # a recorded sleep, never a real one
+    lines = [e["response"] for e in _journal_lines(tmp_path / "j.jsonl")]
+    assert len(lines) == attempts and {r["of"] for r in lines} == {attempts}
+    assert {r["request_chars"] for r in lines} == {chars}
+
+
+def test_s73_transient_usage_counts_by_class_and_bounds_the_unbilled_tokens(tmp_path):
+    path = tmp_path / "j.jsonl"
+    journal = rt.RequestJournal(path, {"s": 1})
+    assert journal.transient_usage() == {}
+    policy = tr.TransientRetryPolicy(sleep=lambda s: None, random=lambda: 0.0)
+    wrap, wrap_x35 = journal.seams({"extractor_model": "m", "x35_model": "m"}, transient=policy)
+    job = _big_job("cid-s73c", 700)
+    chars = request_chars(job.params)
+    wrap(fe.Flaky(_ok, [fe.APITimeoutError(), fe.overloaded(1), fe.APITimeoutError()]))(job)
+    wrap_x35(fe.Flaky(lambda q, t: TRUE, [fe.APIConnectionError()]))("qq", "tt")
+    usage = journal.transient_usage()
+    assert usage == {"transient_attempts": 4, "transient_attempts_APIConnectionError": 1,
+                     "transient_attempts_APITimeoutError": 2, "transient_attempts_OverloadedError": 1,
+                     "transient_unbilled_tokens_upper_bound_extractor": 2 * chars,  # timeouts only: 529 is billed False
+                     "transient_unbilled_tokens_upper_bound_x35": 4}
+    assert journal.usage()["extractor_calls"] == 1 and "transient_attempts" not in journal.usage()  # priced totals as before
+    assert rt.RequestJournal(path, {"s": 1}).transient_usage() == usage  # reload
+
+
+def test_s73_unbilled_upper_bound_priced_at_the_input_rate_when_the_model_is_known():
+    from g3o.common.pricing import PRICING, pricing_for
+    from g3o.run.presweep.orchestrator import _transient_unbilled
+    totals = {"transient_unbilled_tokens_upper_bound_extractor": 2_000_000}
+    model = next(m for m in PRICING if pricing_for(m) and "standard_input_per_1m_usd" in pricing_for(m))
+    got = _transient_unbilled(totals, model, None)
+    assert got["extractor_tokens"] == 2_000_000
+    assert got["usd"] == pytest.approx(2 * pricing_for(model)["standard_input_per_1m_usd"])
+    unknown = _transient_unbilled(totals, "no-such-model", None)
+    assert unknown["extractor_tokens"] == 2_000_000 and unknown["usd"] is None  # tokens only
+    assert _transient_unbilled({}, model, None) is None
+
+
+def test_s75_provider_400_exceed_context_limit_holds_as_oversize_page(tmp_path, monkeypatch):
+    """s75: the provider's other 400 overflow wording is held exactly as "prompt is too long" (s64)."""
+    _no_wait(monkeypatch)
+    run_dir, bound, instrument, world, insts = _world(tmp_path)
+    err = fe.BadRequestError("Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
+                             "'message': 'input length and `max_tokens` exceed context limit: 1000200 + 64000 > "
+                             "1000000, decrease input length or `max_tokens`'}}", request_id="req_ctx")
+    extract = fe.Flaky(FakeExtractor(world), [err],
+                       when=lambda j: (j.metadata["stage"], j.metadata["page_id"]) == (PASS1, "p1"))
+    ready, metrics = _run(run_dir, bound, instrument, insts, _providers(run_dir, bound, instrument, extract,
+                                                                          FakeEntail()),
+                          FakeJev(ANSWERS, RELATIONS, _fail_verdict))
+    assert metrics.held == ["INST-0000001"] and extract.raised == 1 and not metrics.transient_held
+    (hold,) = _held(run_dir, "INST-0000001")["held"]
+    assert hold["stage"] == pp.OVERSIZE_PAGE and hold["detected"] == "api_400" and "exceed context limit" in hold["error"]
+    assert _kinds(run_dir, "INST-0000001").count("extract_too_long") == 1

@@ -100,3 +100,29 @@ def test_t2_wait_uses_the_injected_sleep_and_the_defaults_are_the_ruled_ones():
     assert rec["attempts"] == 6 and rec["retry_after_cap_s"] == 300 and rec["stop_after_consecutive_holds"] == 25
     with pytest.raises(ValueError):
         tr.TransientRetryPolicy(attempts=0)
+
+
+@pytest.mark.parametrize("message", [
+    "prompt is too long: 1052000 tokens > 1000000 maximum",
+    "input length and `max_tokens` exceed context limit: 1000200 + 64000 > 1000000, decrease input length or `max_tokens`",
+    "Request exceeds the context window of the model",
+])
+def test_s75_both_context_overflow_400_wordings_match(message):
+    """s75: the provider's other overflow wording is held like "prompt is too long", on a 400 only."""
+    assert tr.is_prompt_too_long(fe.BadRequestError(message)) and not tr.is_transient(fe.BadRequestError(message))
+    assert not tr.is_prompt_too_long(fe.InternalServerError(message))  # not a 400
+    assert not tr.is_prompt_too_long(fe.RequestTimeoutStatus(message))  # 408
+    assert not tr.is_prompt_too_long(fe.BadRequestError("max_tokens: 99999999 > 64000"))
+
+
+def test_s73_big_timeouts_get_three_attempts_everything_else_six():
+    pol = tr.TransientRetryPolicy()
+    big, small = tr.BIG_REQUEST_CHARS + 1, tr.BIG_REQUEST_CHARS
+    assert pol.attempts_for(fe.APITimeoutError(), big) == 3
+    assert pol.attempts_for(fe.APITimeoutError(), small) == 6  # over 600,000 only
+    assert pol.attempts_for(fe.APITimeoutError(), None) == 6
+    for other in (fe.overloaded(), fe.RateLimitError("r"), fe.InternalServerError("i"), fe.APIConnectionError()):
+        assert pol.attempts_for(other, big) == 6  # a connection error that is not a timeout keeps 6
+    assert tr.TransientRetryPolicy(attempts=2).attempts_for(fe.APITimeoutError(), big) == 2  # never above attempts
+    rec = pol.record()
+    assert rec["big_request_chars"] == 600_000 and rec["big_request_timeout_attempts"] == 3
