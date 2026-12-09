@@ -71,14 +71,19 @@ import logging
 import multiprocessing
 import os
 import pickle
+import re
+import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _dist_version
 from pathlib import Path
 from typing import Any
 
 from g3o.classify.jev_page_code import PageInput
+from g3o.common import deployment
 from g3o.common import source_fields as sf
 from g3o.common.paths import MANIFEST_NAME, institution_dir, institution_uid_map
 from g3o.common.syndication import group_rendered_pages
@@ -216,6 +221,13 @@ DEFAULT_PREPASS_WORKERS = 1  # pool is opt-in: set G3O_V27_INPUT_WORKERS after m
 #: Below this many institutions to compute, the first pass stays serial (a pool costs more to start).
 PARALLEL_MIN_INSTITUTIONS = 64
 _LOG = logging.getLogger(__name__)
+#: RC-D-053 s61 (c): the persisted pre-pass memo, ``<run_dir>/MEMO_DIR/<key12>/<inst_id>.bin`` (procedural; the
+#: archive leg leaves this folder out of the run bundle)
+MEMO_DIR = "_v27_inputs_memo"
+MEMO_FORMAT = "g3o-v27-input-fields-memo-v1"
+#: the installed distributions whose versions key the persisted memo (A3 lingua, the models, the matcher)
+MEMO_DISTRIBUTIONS = ("lingua-language-detector", "pydantic", "rapidfuzz")
+_MEMO_NAME = re.compile(r"[A-Za-z0-9._-]{1,200}")
 
 
 def prepass_workers() -> int:
@@ -242,7 +254,9 @@ def _fingerprint(inst_id: str, ids: Sequence[str], pages: Sequence[Any]) -> byte
     """BLAKE2b of everything :func:`_fields_of` reads (:data:`FIELD_INPUTS`).
 
     ``repr`` of plain values and of pydantic models is complete and deterministic within one
-    interpreter version, which is all the in-memory memo needs (it is never persisted).
+    interpreter version, which is all the memo needs. RC-D-053 s61 (c): the persisted memo
+    (:func:`memo_key`) is keyed on the interpreter version too; a repr that differed between
+    processes would only cause a miss, never a stale hit.
     """
     doc = repr((inst_id, list(ids), [tuple(getattr(p, a) for a in FIELD_INPUTS) for p in pages]))
     return hashlib.blake2b(doc.encode("utf-8", "surrogatepass"), digest_size=32).digest()
@@ -318,6 +332,54 @@ class _Prefetch:
         self._pool.shutdown(wait=True, cancel_futures=True)
 
 
+def _codebook_sha256() -> str:
+    """The sha256 of the codebook :mod:`g3o.common.source_fields` computes with."""
+    return sf.default_vocab().codebook_sha256
+
+
+def memo_key() -> dict[str, Any] | None:
+    """RC-D-053 s61 (c): what a persisted pre-pass memo entry must match, or None (persistence off).
+
+    A stale entry must be impossible, not merely unlikely: the deployed commit (a clean git checkout only;
+    unknown or dirty switches persistence off), the interpreter version, the installed versions of
+    :data:`MEMO_DISTRIBUTIONS`, the codebook ``source_fields`` loads and :data:`MEMO_FORMAT`. Each entry also
+    carries its institution's page fingerprint (:func:`_fingerprint`), checked on every read."""
+    try:
+        status = deployment.deployment_status(check_remote=False)
+        if not status.get("commit") or status.get("dirty") is not False:
+            # RC-D-053 s74: say why the persisted memo is off (a resume then rebuilds the whole pre-pass)
+            reason = ("no deployed commit (git unavailable or failed)" if not status.get("commit")
+                      else "checkout is dirty" if status.get("dirty") else "dirty state unknown (git failed)")
+            _LOG.warning("v2.7 inputs memo: not persisted (%s); a resume recomputes the pre-pass", reason)
+            return None
+        versions = {name: _dist_version(name) for name in MEMO_DISTRIBUTIONS}
+        codebook = _codebook_sha256()
+    except (PackageNotFoundError, OSError, ValueError) as exc:
+        _LOG.warning("v2.7 inputs memo: not persisted (%s: %s)", type(exc).__name__, exc)
+        return None
+    return {"format": MEMO_FORMAT, "commit": status["commit"], "python": sys.version, "distributions": versions,
+            "codebook_sha256": codebook}
+
+
+def _memo_digest(key: Mapping[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(key, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _write_memo(path: Path, raw: bytes) -> None:
+    """Atomic: a temporary file (fsynced), then ``os.replace``; a crash leaves no partial entry under ``path``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        with tmp.open("wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 class PerPageInputs(Iterable[pp.PerPageInstitution]):
     """The default builder's output: lazy and re-iterable, one institution at a time.
 
@@ -338,6 +400,13 @@ class PerPageInputs(Iterable[pp.PerPageInstitution]):
     ahead in a bounded process pool (``workers``, :func:`prepass_workers`); every check and
     every exception stays in this process, in sample order: a worker's result is only a
     precomputed value, used when its fingerprint matches.
+
+    RC-D-053 s61 (b, c): an institution with no stored page is never queued to a pool after the
+    pass that found it empty, so the run pass, with every other institution memoised, starts no
+    second pool. The memo is also persisted in the run folder (:data:`MEMO_DIR`, keyed by
+    :func:`memo_key`), so a resume on the same clean commit reads it instead of recomputing; a
+    missing, unreadable or mismatched entry is recomputed serially, exactly as before, and rewritten.
+    Read order: the in-process memo, the disk, the pool's result, the serial computation.
     """
 
     def __init__(self, run_dir: Path, sample: Sequence[Mapping[str, Any]], scraped: Mapping[str, Any],
@@ -346,6 +415,58 @@ class PerPageInputs(Iterable[pp.PerPageInstitution]):
         self._run_id, self._uids = run_id, uids
         self._workers = workers
         self._memo: dict[str, tuple[bytes, bytes]] = {}
+        #: RC-D-053 s61 (b): institutions whose stored page list was empty on a pass
+        self._empty: set[str] = set()
+        self._disk: tuple[dict[str, Any], Path] | None | bool = False  # False: not yet resolved
+
+    def _memo_store(self) -> tuple[dict[str, Any], Path] | None:
+        """RC-D-053 s61 (c): ``(key, folder)`` of the persisted memo, or None (off for this process)."""
+        if self._disk is False:
+            key = memo_key()
+            self._disk = None if key is None else (key, self._run_dir / MEMO_DIR / _memo_digest(key)[:12])
+        return self._disk  # type: ignore[return-value]
+
+    def _memo_path(self, inst_id: str) -> Path | None:
+        store = self._memo_store()
+        if store is None or not _MEMO_NAME.fullmatch(inst_id):
+            return None
+        return store[1] / f"{inst_id}.bin"
+
+    def _read_memo(self, inst_id: str, fp: bytes) -> tuple[bytes, bytes] | None:
+        """A persisted entry for ``inst_id`` matching the key and ``fp``, unpickled once to check it; else None."""
+        path = self._memo_path(inst_id)
+        if path is None or not path.exists():
+            return None
+        try:
+            raw = path.read_bytes()
+            head, blob = raw.split(b"\n", 1)
+            header = json.loads(head.decode("utf-8"))
+            store = self._memo_store()
+            if (store is None or header.get("format") != MEMO_FORMAT or header.get("key") != store[0]
+                    or header.get("inst_id") != inst_id or header.get("fingerprint_hex") != fp.hex()
+                    or header.get("fields_sha256") != hashlib.sha256(blob).hexdigest()):
+                raise ValueError("header does not match this process's key, the pages read or the stored bytes")
+            pickle.loads(blob)
+        except Exception as exc:  # noqa: BLE001 -- an optimisation, never a gate: recomputed serially
+            _LOG.warning("v2.7 inputs memo: %s not used (%s: %s); recomputing", path.name, type(exc).__name__, exc)
+            return None
+        return fp, blob
+
+    def _write_memo_entry(self, inst_id: str, hit: tuple[bytes, bytes]) -> None:
+        path = self._memo_path(inst_id)
+        store = self._memo_store()
+        if path is None or store is None:
+            return
+        header = {"format": MEMO_FORMAT, "key": store[0], "inst_id": inst_id, "fingerprint_hex": hit[0].hex(),
+                  "fields_sha256": hashlib.sha256(hit[1]).hexdigest()}
+        try:
+            _write_memo(path, json.dumps(header, sort_keys=True, ensure_ascii=False).encode("utf-8") + b"\n" + hit[1])
+        except OSError as exc:  # never a gate
+            _LOG.warning("v2.7 inputs memo: %s not written (%s)", path.name, exc)
+
+    def _persisted(self, inst_id: str) -> bool:
+        path = self._memo_path(inst_id)
+        return path is not None and path.exists()
 
     def _prefetch(self) -> _Prefetch | None:
         if self._workers < 2:
@@ -357,6 +478,8 @@ class PerPageInputs(Iterable[pp.PerPageInstitution]):
                 inst_id = institution_record(dict(row))["institution_id"]
             except Exception:  # noqa: BLE001 -- the pass itself raises it when it reaches this row
                 break
+            if inst_id in self._empty or self._persisted(inst_id):  # RC-D-053 s61 (b, c): nothing to compute
+                continue
             if inst_id not in self._memo and inst_id not in queued:  # a repeat is served from the memo
                 queued.add(inst_id)
                 todo.append(inst_id)
@@ -373,13 +496,21 @@ class PerPageInputs(Iterable[pp.PerPageInstitution]):
                 prefetch: _Prefetch | None) -> list[PageSourceFields]:
         fp = _fingerprint(inst_id, ids, pages)
         hit = self._memo.get(inst_id)
-        if (hit is None or hit[0] != fp) and prefetch is not None:
+        if hit is not None and hit[0] == fp:
+            return pickle.loads(hit[1])
+        hit = self._read_memo(inst_id, fp)  # RC-D-053 s61 (c): a persisted entry, checked
+        if hit is not None:
+            self._memo[inst_id] = hit
+            return pickle.loads(hit[1])
+        if prefetch is not None:
             hit = prefetch.result(inst_id)
         if hit is not None and hit[0] == fp:
             self._memo[inst_id] = hit
+            self._write_memo_entry(inst_id, hit)
             return pickle.loads(hit[1])
         fields = _fields_of(inst_id, ids, pages)  # the serial path: raises exactly as before
         self._memo[inst_id] = (fp, pickle.dumps(fields, pickle.HIGHEST_PROTOCOL))
+        self._write_memo_entry(inst_id, self._memo[inst_id])
         return fields
 
     def __iter__(self) -> Iterator[pp.PerPageInstitution]:
@@ -390,6 +521,7 @@ class PerPageInputs(Iterable[pp.PerPageInstitution]):
                 inst_id = institution_record(dict(row))["institution_id"]
                 pages = list(self._scraped.get(inst_id) or ())  # ScrapedPages parses on access: read once
                 if not pages:  # ruling 37 a: skipped here; its outcome is decided from the run folder, as v2.5
+                    self._empty.add(inst_id)  # RC-D-053 s61 (b): never queued to a later pass's pool
                     if prefetch is not None:
                         prefetch.skip(inst_id)
                     continue

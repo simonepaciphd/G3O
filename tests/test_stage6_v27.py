@@ -769,3 +769,45 @@ def test_role_part_is_pending_while_its_relationship_part_is_pending():
     assert pooled.outcomes[REL_PART_Q].state == "pending"
     role = pooled.outcomes[ROLE_Q]
     assert role.state == "pending" and role.value is None and role.error is None
+
+
+# RC-D-053 (RULINGS-1209 s66, Q5): Stage 6 stays outside the journaled transient retry and the size limit
+
+
+def test_t15_stage6_quote_step_seams_do_not_retry_or_refuse(tmp_path):
+    """The quote step's extractor and X35 calls are journaled through the same journal but with no retry
+    policy and no character limit: a transient X35 error raises on its first attempt (no ``x35_transient``
+    line), and an extractor request of any size is sent."""
+    from g3o.extract.anthropic_client import MAX_REQUEST_CHARS, ExtractorJob, ExtractorResult
+    from g3o.run.presweep.stage_validate_v27 import RequestJournal
+    from tests import _fake_anthropic_errors as fe
+
+    entail = fe.Flaky(lambda q, t: Entailment("true", 0.9), [fe.overloaded()])
+    sent = []
+
+    def extract(job):
+        sent.append(job)
+        return ExtractorResult(job.custom_id, True, "{}", None, usage={"input_tokens": 1, "output_tokens": 1})
+
+    class QuoteFn:
+        prompt_version, x35_model = "q-test", "m"
+
+        def with_seams(self, wrap_extract, wrap_entail):
+            ex, en = wrap_extract(extract), wrap_entail(entail)
+            big = ExtractorJob("cid-s6", {"model": "m", "messages": [{"role": "user",
+                                                                     "content": "x" * (MAX_REQUEST_CHARS + 1)}]})
+
+            def inner(request):
+                ex(big)
+                en("q?", "text")
+                raise AssertionError("unreachable: the X35 call raises")
+            return inner
+
+    path = tmp_path / "journal.jsonl"
+    wrapped = RequestJournal(path, {"s": 1}).quote(QuoteFn())
+    req = s6.Stage6QuoteRequest("relation", "k", "p1#p0", "q", "core.activity_type", "x", ())
+    with pytest.raises(fe.OverloadedError):
+        wrapped(req)
+    assert entail.raised == 1 and entail.passed == 0 and len(sent) == 1
+    kinds = [json.loads(x)["kind"] for x in path.read_text(encoding="utf-8").splitlines()]
+    assert kinds == ["extract"]

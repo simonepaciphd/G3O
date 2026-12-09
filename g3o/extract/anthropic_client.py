@@ -27,6 +27,9 @@ Design points:
   path (T-022). :func:`split_for_batches` splits a job list across batches by
   count and bytes; a single request over ``max_request_bytes`` is refused,
   never cut.
+- **Pre-send character limit** (RC-D-053, PI rulings s58 / s63): :data:`MAX_REQUEST_CHARS` bounds
+  :func:`request_chars`, the characters the model reads; the per-page stage refuses a request over it
+  before sending and holds the institution (``oversize_page``). The text is still never cut.
 
 Key material: the SDK reads ``ANTHROPIC_API_KEY`` itself; this module never
 reads, logs or stores a key.
@@ -60,6 +63,10 @@ BATCH_MAX_BYTES = 200 * 1024 * 1024
 #: is refused (reported, never truncated). Not calibrated for the Haiku 5.5
 #: tokenizer: T-002 records the account tier and token figures.
 DEFAULT_MAX_REQUEST_BYTES = 2_500_000
+#: RC-D-053 (PI rulings s58 / s63, 2026-12-09): the per-page extractor request (pass 1 and pass 2) over this
+#: many characters (:func:`request_chars`) is not sent; the institution is held ``oversize_page``. At 1.0
+#: token per character it leaves room for ``max_tokens`` 21,000 and framing under the 1,000,000 context.
+MAX_REQUEST_CHARS = 900_000
 
 _CUSTOM_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -105,6 +112,21 @@ def build_params(
 
 def params_bytes(params: dict[str, Any]) -> int:
     return len(json.dumps(params, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _text_chars(content: Any) -> int:
+    if isinstance(content, str):
+        return len(content)
+    # a list of content blocks: the text the model reads
+    return sum(len(_get(block, "text") or "") for block in content or ())
+
+
+def request_chars(params: dict[str, Any]) -> int:
+    """The characters a request gives the model (RC-D-053 s58): the system prompt, every message's content and
+    the ``output_config`` (its schema) as JSON. Page text, links, chrome, tasks and schema are all counted."""
+    return (_text_chars(params.get("system") or "")
+            + sum(_text_chars(m.get("content")) for m in params.get("messages") or ())
+            + len(json.dumps(params.get("output_config"), ensure_ascii=False)))
 
 
 @dataclass(frozen=True)
@@ -293,6 +315,7 @@ __all__ = [
     "SYNC_MAX_TOKENS",
     "EXTRACTOR_EFFORT",
     "EXTRACTOR_MODEL",
+    "MAX_REQUEST_CHARS",
     "AnthropicExtractorClient",
     "ExtractorJob",
     "ExtractorResult",
@@ -300,6 +323,7 @@ __all__ = [
     "build_params",
     "make_custom_id",
     "params_bytes",
+    "request_chars",
     "result_from_message",
     "split_for_batches",
 ]

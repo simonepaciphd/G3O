@@ -132,6 +132,19 @@ Rules carried here, not decided here:
   :func:`g3o.run.presweep.perpage_providers_v27.build_perpage_providers` builds
   them over injected extractor and X35 calls, bound to the instrument's pinned
   models (refused otherwise); those calls are journaled per institution.
+- **Transient errors and oversize requests (RC-D-053, PI rulings s57 / s58 / s63 / s64 / s66).**
+  The journal retries an extractor or X35 call that raised a transient Anthropic error (429,
+  5xx incl. 529, connection error / timeout with no response; :data:`PERPAGE_TRANSIENT_POLICY`),
+  each failed attempt journaled before the wait; when the attempts are spent the institution is
+  held (:data:`TRANSIENT_API_HOLD`) and the stage goes on: the next run asks the request again
+  with no PI release (except a PI-released re-ask, whose release 114 b counts as used). After
+  :data:`~g3o.extract.transient.TRANSIENT_HOLD_STOP` such holds in a row (input order) the pass
+  stops (:class:`TransientApiOutage`); only institutions that attempted an Anthropic call count or reset
+  that run (s72). A timeout on a request over 600,000 characters gets 3 attempts, not 6 (s73). An extractor request (pass 1 or pass 2) over
+  :data:`~g3o.extract.anthropic_client.MAX_REQUEST_CHARS` characters is not sent, and one the
+  provider refuses with a 400 "prompt is too long" or "exceed context limit" (s75) is not retried: the institution is held
+  (:data:`OVERSIZE_PAGE`, naming the page), on every later run the same way. Any other provider
+  error (408 and 409 included) still stops the stage. Stage 6 is not covered.
 - **Values with no producer here** are explicit inputs (:class:`PageUpstream`,
   :class:`InstitutionUpstream`) and refuse when absent
   (:class:`~g3o.persist.stage6_adapters.MissingUpstreamError`): the
@@ -237,6 +250,8 @@ from g3o.common.support_check import (
     _locate_by_words,
     check_code,
 )
+from g3o.extract import transient as tr
+from g3o.extract.anthropic_client import MAX_REQUEST_CHARS
 from g3o.extract.batch import url_hash
 from g3o.persist.page_artifact import write_page_artifact
 from g3o.persist.stage6_adapters import (
@@ -256,8 +271,10 @@ from g3o.run.presweep.stage_validate_v27 import (
     EXTRACT_REJECT_CAP,
     ExtractRejectCapReached,
     ObservationInput,
+    OversizeRequestRefused,
     RequestJournal,
     Stage6Institution,
+    TransientApiExhausted,
 )
 from g3o.validate import merged_activity_v27 as ma
 from g3o.validate import uncertainty_flags_v27 as uf
@@ -369,6 +386,14 @@ ARCHIVE_FAILED = "page_state_archive_failed"
 #: (held.json names the page, pass, custom_id, request key and rejection count); only a PI release
 #: (:data:`PI_RELEASE_FILE`) lets the stage call it again
 EXTRACT_REJECTED_CAP = "extract_rejected_cap"
+#: RC-D-053 (PI ruling s57): an extractor or X35 call raised a transient Anthropic error on every attempt of
+#: :data:`PERPAGE_TRANSIENT_POLICY` (each journaled); the next run asks it again, no ``pi_release.json`` needed
+TRANSIENT_API_HOLD = "transient_api_hold"
+#: RC-D-053 (PI rulings s58 / s63 / s64): an extractor request over the pre-send character limit (not sent) or
+#: refused by the provider as too long; held, naming the page, pending the separate ruling on oversize pages
+OVERSIZE_PAGE = "oversize_page"
+#: RC-D-053 s57 (design 1.3): the per-page journal's retry policy (6 attempts, 15/30/60/120/240 s, equal jitter)
+PERPAGE_TRANSIENT_POLICY = tr.TransientRetryPolicy()
 #: ruling 34 b / 41 a: the PI release file, in the institution folder (``<inst>/pi_release.json``)
 PI_RELEASE_FILE = "pi_release.json"
 #: consumed release files are moved (never deleted) to ``<inst>/archive/pi_release/<NNN>/pi_release.json``
@@ -812,6 +837,11 @@ class PerPageMetrics:
     usage: dict[str, dict[str, int]] = field(default_factory=dict)
     #: page id -> why its verdict support was downgraded ``downgraded_no_quote`` (PI ruling 99.1 a / 99.2)
     verdict_downgrades: dict[str, str] = field(default_factory=dict)
+    #: RC-D-053 s57: the held institutions whose hold is :data:`TRANSIENT_API_HOLD` (also in ``held``)
+    transient_held: list[str] = field(default_factory=list)
+    #: RC-D-053 s72: extractor / X35 calls of the institution that reached Anthropic, and those that got a live response
+    anthropic_attempted: int = 0
+    anthropic_ok: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -1920,6 +1950,10 @@ def _code_states(run_dir: Path, to_code: Sequence[_PageState], broken: dict[str,
         except ExtractRejectCapReached as exc:  # ruling 34 b / 41 a: no call was made
             return _cap_hold(page.page_id, exc.pass_name, exc.custom_id, exc.key, exc.rejections,
                              "no extractor call made")
+        except TransientApiExhausted as exc:  # RC-D-053 s57: retries spent; asked again on the next run, no release
+            return _transient_hold(page.page_id, exc, journal)
+        except OversizeRequestRefused as exc:  # RC-D-053 s58 / s64: not sent (or refused as too long)
+            return _oversize_hold(page.page_id, exc)
         except Pass2RequestNotJournaled as exc:  # PI ruling 98 b: no call was made
             return {"page_id": exc.page_id, "stage": PASS2_NOT_JOURNALED, "pass": "pass2",
                     "custom_id": exc.custom_id, "request_key": exc.key, "error": str(exc)}
@@ -2069,11 +2103,13 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
                            cost_check_callback=cost_check_callback, follow=follow, official_sites=official_sites,
                            setup=setup)
     if workers == 1:
+        in_a_row = 0
         for inst in institutions:
             part, item = one(inst)
             _merge_metrics(metrics, part)
             if item is not None:
                 ready.append(item)
+            in_a_row = _transient_streak(in_a_row, part)
     else:
         _run_parallel(run_dir, institutions, one, workers, metrics, ready)
     # Ruling 48.3 a: the pass finished (a stage stop raised above and never gets here); held
@@ -2111,7 +2147,10 @@ class _InstitutionPass:
         ask = journal.ask(ask_fn)
         inst_providers = providers
         if hasattr(providers, "with_seams"):  # extractor and X35 calls journaled (usage, durable resume)
-            inst_providers = providers.with_seams(*journal.seams(providers.journal_prompt))
+            # RC-D-053 s57 / s58: the journaled transient retry and the pre-send character limit (per-page only)
+            inst_providers = providers.with_seams(*journal.seams(providers.journal_prompt,
+                                                                 transient=PERPAGE_TRANSIENT_POLICY,
+                                                                 max_request_chars=MAX_REQUEST_CHARS))
         states = [_PageState(spec) for spec in inst.pages]
         held_path = inst_dir / WORK_DIR / HELD_FILE
         # a producer error for one page: this institution is held. First, any page-state archive the
@@ -2146,7 +2185,9 @@ class _InstitutionPass:
             metrics.live_requests += journal.live
             metrics.replayed_requests += journal.replayed
             metrics.batched_requests += journal.batched  # PI ruling 134
-            metrics.usage[inst.institution_id] = journal.usage()
+            metrics.usage[inst.institution_id] = {**journal.usage(), **journal.transient_usage()}  # s73 c
+            metrics.anthropic_attempted += journal.anthropic_attempted  # RC-D-053 s72
+            metrics.anthropic_ok += journal.anthropic_ok
         holds = [broken] if broken is not None else [h for st in states for h in st.holds]
         if holds:
             _atomic_write(held_path, canonical_json({"institution_id": inst.institution_id, "held": holds}))
@@ -2156,6 +2197,8 @@ class _InstitutionPass:
                 attrition.record(run_dir, institution_id=inst.institution_id, stage=STAGE, reason=HELD_REASON,
                                  detail=", ".join(_hold_label(h) for h in holds))
             metrics.held.append(inst.institution_id)
+            if broken is not None and broken["stage"] == TRANSIENT_API_HOLD:  # RC-D-053 s66 (Q4)
+                metrics.transient_held.append(inst.institution_id)
             return metrics, None
         products: list[PageProduct | ReviewedPage] = []
         next_source = 1
@@ -2277,9 +2320,13 @@ def _run_parallel(run_dir: Path, institutions: Iterable[PerPageInstitution], one
       committed, as the serial loop would raise it. An error of the input iterator
       itself is raised at its place in the order.
     - An institution id given twice waits for its earlier pass to be committed.
+    RC-D-053 s66 (Q4): the pass stops (:class:`TransientApiOutage`, raised as an institution's error would be)
+    once :data:`~g3o.extract.transient.TRANSIENT_HOLD_STOP` committed institutions in a row were held
+    :data:`TRANSIENT_API_HOLD`, as in the serial loop.
     """
     cond = threading.Condition()
     state: dict[str, Any] = {"committed": -1, "stop_at": None, "aborted": False}
+    in_a_row = 0
 
     def wait_committed(upto: int) -> bool:
         with cond:
@@ -2354,6 +2401,12 @@ def _run_parallel(run_dir: Path, institutions: Iterable[PerPageInstitution], one
             with cond:
                 state["committed"] = idx
                 cond.notify_all()
+            try:
+                in_a_row = _transient_streak(in_a_row, part)
+            except TransientApiOutage as exc:  # RC-D-053 s66: committed; nothing after it starts
+                stop_at(idx)
+                first = exc
+                break
             fill()
         if first is None and end is not None and end is not _END:
             first = end
@@ -2373,6 +2426,34 @@ def _run_parallel(run_dir: Path, institutions: Iterable[PerPageInstitution], one
                     attrition.flush(out[0])
     if first is not None:
         raise first
+
+
+class TransientApiOutage(Exception):  # noqa: N818 - names the stop, as ExtractRejectCapReached names its hold
+    """RC-D-053 (PI ruling s66, Q4): :data:`~g3o.extract.transient.TRANSIENT_HOLD_STOP` institutions in a row
+    (input order) were held :data:`TRANSIENT_API_HOLD`: a sustained provider outage. The pass stops after
+    committing that institution (its hold and every one before it are written), with no ``.done`` marker; a
+    later run resumes and asks the held requests again. Not a per-institution error."""
+
+    def __init__(self, count: int, last_institution: str) -> None:
+        super().__init__(f"per-page pass stopped: {count} institutions in a row held {TRANSIENT_API_HOLD} (last "
+                         f"{last_institution}); a sustained Anthropic outage, resume later (RC-D-053 s66)")
+        self.count, self.last_institution = count, last_institution
+
+
+def _transient_streak(in_a_row: int, part: PerPageMetrics) -> int:
+    """RC-D-053 s66 (Q4) as s72 reads it: the count of consecutive :data:`TRANSIENT_API_HOLD` institutions after
+    ``part`` (one institution's metrics); raises :class:`TransientApiOutage` when it reaches the stop.
+
+    Only an institution that attempted an Anthropic call (extractor or X35) in this pass moves the count: a
+    transient hold adds one; one that got at least one live response (and no transient hold) resets it. An
+    institution with no Anthropic attempt (replayed from the journal, no request needed, a T-021 failure, a
+    re-hold without a call, a batch pending) neither adds nor resets. Evaluated in input order by the caller."""
+    if part.transient_held:
+        in_a_row += 1
+        if in_a_row >= tr.TRANSIENT_HOLD_STOP:
+            raise TransientApiOutage(in_a_row, part.transient_held[-1])
+        return in_a_row
+    return 0 if part.anthropic_ok else in_a_row
 
 
 def _clear_held(run_dir: Path, institution_id: str, held_path: Path) -> None:
@@ -2462,6 +2543,35 @@ def _cap_hold(page_id: str, pass_name: str | None, custom_id: Any, key: str, rej
                      f"until the PI releases it with {PI_RELEASE_FILE} in the institution folder; a release "
                      f"file byte-identical to an already recorded release is ignored (only archived, not "
                      f"re-applied: ruling 47.2 a) ({detail})"}
+
+
+def _transient_hold(page_id: str, exc: TransientApiExhausted, journal: RequestJournal) -> dict[str, Any]:
+    """RC-D-053 s57: the hold of a call whose transient-retry attempts were spent (asked again on the next run).
+
+    Exception (PI ruling 114 b, unchanged): when the exhausted call was a PI-released re-ask, its ``reask_spent``
+    entry was written before the first attempt, so the next run refuses the key and a new release is needed."""
+    hold = {"page_id": page_id, "stage": TRANSIENT_API_HOLD, "call": exc.call, "pass": exc.pass_name,
+            "custom_id": exc.custom_id, "request_key": exc.key, "attempts": exc.attempts,
+            "error_class": exc.error_class, "status_code": exc.status_code, "request_ids": exc.request_ids,
+            "error": f"{exc}; asked again automatically on the next run; no {PI_RELEASE_FILE} needed"}
+    if exc.call == "extract" and journal.reask_spent_unanswered(exc.key, kind="extract"):
+        hold["error"] = (f"{exc}; this call was a PI-released re-ask, used up by its reask_spent journal entry (PI "
+                         f"ruling 114 b), so the next run does not ask it again: a new {PI_RELEASE_FILE}, with other "
+                         f"bytes, naming request key {exc.key} authorises one more re-ask{_NAME_KEY_NOTE}")
+    return hold
+
+
+def _oversize_hold(page_id: str, exc: OversizeRequestRefused) -> dict[str, Any]:
+    """RC-D-053 s58 / s63 / s64: the hold of an extractor request over the pre-send limit, or refused as too long."""
+    hold = {"page_id": page_id, "stage": OVERSIZE_PAGE, "pass": exc.pass_name, "custom_id": exc.custom_id,
+            "request_key": exc.key, "request_chars": exc.chars, "limit_chars": exc.limit,
+            "error": "extractor request over the pre-send character limit: not sent; held pending the separate "
+                     "ruling on oversize pages (RULINGS-1209 s58)"}
+    if exc.detected != "pre_send":  # s64: the provider's 400 "prompt is too long" (journaled extract_too_long)
+        hold["detected"] = exc.detected
+        hold["error"] = (f"extractor request refused by the provider as too long ({exc.error}); held pending the "
+                         "separate ruling on oversize pages (RULINGS-1209 s58, s64)")
+    return hold
 
 
 def _release_hold(stage: str, path: Path, detail: str) -> dict[str, Any]:
@@ -2677,6 +2787,7 @@ __all__ = [
     "FOLLOW_FAILED", "FollowWiringError", "ARCHIVE_FAILED", "PAGE_ARCHIVE_DIR", "PAGE_ARCHIVE_PENDING", "PAGE_STATE_FILES", "PageArchiveIncomplete",
     "ACTIVITY_STATE_FILES", "archive_activity_state", "PAGE_REQUEST_STATE_FILES", "archive_page_request_state",
     "record_pass1_reask", "MalformedCheckpoint", "MalformedCheckpointJSON",
+    "OVERSIZE_PAGE", "PERPAGE_TRANSIENT_POLICY", "TRANSIENT_API_HOLD", "TransientApiOutage",
     "PerPageProviders", "failed_page", "observation_id", "observation_supported", "produce_page",
     "run_perpage_v27", "source_id", "support_from_dict", "support_to_dict", "within_page_decision",
 ]

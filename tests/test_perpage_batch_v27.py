@@ -890,3 +890,49 @@ def test_a_batched_result_without_a_message_id_is_still_refused(tmp_path):
     with pytest.raises(sf.MissingUpstreamError, match="D-007"):
         srow.Provenance.of(INSTRUMENT, result, rule_coder_version="cv").quote_record(
             "core.activity_name", "Copilot Chat", None)
+
+
+# --- RC-D-053 (RULINGS-1209 s58 / s63): the pre-send character limit in the batched modes ----------------
+
+
+def _oversize_job(url, chars):
+    return ExtractorJob(job(url).custom_id, {"model": "claude-haiku-5-5",
+                                             "messages": [{"role": "user", "content": "x" * chars}]})
+
+
+@pytest.mark.parametrize("mode", [pb.MIX, pb.ALL_BATCH])
+@pytest.mark.parametrize("chars", [950_000, 2_600_000])  # batchable, and over the 2.5 MB byte guard
+def test_t12_an_oversize_request_is_never_queued_nor_sent_live(tmp_path, mode, chars):
+    from g3o.extract.anthropic_client import MAX_REQUEST_CHARS
+    from g3o.run.presweep.stage_validate_v27 import OversizeRequestRefused
+
+    live = LiveFn()
+    ex = extractor(tmp_path, FakeBatchClient(), mode, live=live)
+    journal = RequestJournal(tmp_path / "inst-1" / "journal.jsonl", SETUP)
+    call = journal.seams(PROMPT, max_request_chars=MAX_REQUEST_CHARS)[0](ex)
+    big = _oversize_job("https://a.example/1", chars)
+    assert pb.too_big_for_batch(big) == (chars > 2_500_000)
+    with pytest.raises(OversizeRequestRefused) as info:
+        call(big)
+    assert info.value.limit == MAX_REQUEST_CHARS and info.value.chars > MAX_REQUEST_CHARS
+    assert live.calls == [] and ex.pending() == 0 and not ex.batch_owns(big) and ex.submit() == []
+    assert not (tmp_path / "inst-1" / "journal.jsonl").exists()  # nothing journaled for a refusal
+
+
+def test_t12_a_stored_batch_result_of_an_oversize_request_is_still_journaled(tmp_path):
+    """Queued and answered before the limit existed: the stored result is journaled, never refused."""
+    from g3o.extract.anthropic_client import MAX_REQUEST_CHARS
+
+    client = FakeBatchClient(statuses=("ended",))
+    live = LiveFn()
+    ex = extractor(tmp_path, client, pb.ALL_BATCH, live=live)
+    big = _oversize_job("https://a.example/1", 950_000)
+    _, call = journaled(tmp_path, ex)  # no limit: queued
+    with pytest.raises(pb.BatchDeferred):
+        call(big)
+    assert ex.submit() == ["msgbatch_1"]
+    ex.settle()
+    journal = RequestJournal(tmp_path / "inst-1" / "journal.jsonl", SETUP)
+    call = journal.seams(PROMPT, max_request_chars=MAX_REQUEST_CHARS)[0](ex)
+    result = call(big)
+    assert result.success and result.batch_id == "msgbatch_1" and journal.batched == 1 and live.calls == []

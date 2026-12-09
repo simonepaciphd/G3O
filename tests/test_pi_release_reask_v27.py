@@ -1372,3 +1372,62 @@ def test_spent_residual_reask_that_fails_is_refused_until_a_new_release_120c(tmp
     with pytest.raises(pp.MissingUpstreamError, match="source-row assembler"):
         w.run(jev5)
     assert len(_source_type_calls(jev5)) == 1 and w.saved.exists()
+
+
+# ---------------------------------------------------------------------------
+# RC-D-053 (RULINGS-1209 s57 / s58) with PI ruling 114 b
+# ---------------------------------------------------------------------------
+
+
+def _no_wait(monkeypatch):
+    from g3o.extract import transient as tr
+
+    monkeypatch.setattr(pp, "PERPAGE_TRANSIENT_POLICY", tr.TransientRetryPolicy(sleep=lambda s: None,
+                                                                                random=lambda: 0.0))
+
+
+def test_t9_released_reask_exhausted_by_transients_needs_a_new_release_114b(tmp_path, monkeypatch):
+    """s57 with 114 b unchanged: a PI-released re-ask whose transient retries are spent holds
+    ``transient_api_hold`` naming the spent key; the next run refuses the key (not-journaled hold, no call)."""
+    from tests import _fake_anthropic_errors as fe
+
+    _no_wait(monkeypatch)
+    run_dir, world, run, hold = _held_98b(tmp_path)
+    key, cid = hold["request_key"], hold["custom_id"]
+    _write_release(run_dir, _release_doc([key]))
+    flaky = fe.Flaky(FakeExtractor(world), [fe.overloaded(n) for n in range(1, 7)], when=lambda j: j.custom_id == cid)
+    ready, metrics = run(flaky)
+    assert ready == [] and metrics.held == [INST] and flaky.raised == 6
+    (held,) = _held(run_dir, INST)["held"]
+    assert held["stage"] == pp.TRANSIENT_API_HOLD and held["request_key"] == key
+    assert "114 b" in held["error"] and key in held["error"] and "no pi_release.json needed" not in held["error"]
+    kinds = [(e["kind"], e["key"]) for e in _entries(run_dir)]
+    assert kinds.count((rt.REASK_SPENT, key)) == 1 and kinds.count((rt.EXTRACT_TRANSIENT, key)) == 6
+    again = FakeExtractor(world)
+    ready, metrics = run(again)
+    assert ready == [] and _calls(again, cid) == []
+    (held,) = _held(run_dir, INST)["held"]
+    assert (held["stage"], held["request_key"]) == (pp.PASS2_NOT_JOURNALED, key)
+
+
+def test_t13_oversize_released_reask_is_refused_before_its_release_is_spent(tmp_path, monkeypatch):
+    """s58: the size check comes before the 114 b marker: an over-limit released re-ask is not sent, the
+    institution is held ``oversize_page``, and the release stays unspent (no ``reask_spent`` entry)."""
+    from g3o.extract.anthropic_client import MAX_REQUEST_CHARS
+
+    run_dir, world, run, hold = _held_98b(tmp_path)
+    key, cid = hold["request_key"], hold["custom_id"]
+    address = f"PAGE ADDRESS: {world.pages[hold['page_id']].input.url}\n"
+    real = rt.request_chars
+    monkeypatch.setattr(rt, "request_chars", lambda params: MAX_REQUEST_CHARS + 1
+                        if address in params["messages"][0]["content"] else real(params))
+    _write_release(run_dir, _release_doc([key]))
+    ex = FakeExtractor(world)
+    ready, metrics = run(ex)
+    assert ready == [] and metrics.held == [INST] and _calls(ex, cid) == []
+    (held,) = _held(run_dir, INST)["held"]
+    assert (held["stage"], held["request_key"], held["pass"]) == (pp.OVERSIZE_PAGE, key, "pass2")
+    kinds = [(e["kind"], e["key"]) for e in _entries(run_dir)]
+    assert (rt.REASK_SPENT, key) not in kinds
+    journal = rt.RequestJournal(institution_dir(run_dir, INST) / pp.WORK_DIR / pp.JOURNAL, {})
+    assert journal.reask_authorised(key)  # the release is still unspent

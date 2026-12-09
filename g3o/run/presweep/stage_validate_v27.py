@@ -125,7 +125,8 @@ from g3o.common.support_check import (
     SupportResult,
     check_code,
 )
-from g3o.extract.anthropic_client import ExtractorResult
+from g3o.extract import transient as tr
+from g3o.extract.anthropic_client import ExtractorResult, request_chars
 from g3o.extract.x35_client import X35ResponseError
 from g3o.persist.stage6_adapters import (
     EMPTY_COMPANION,
@@ -459,8 +460,18 @@ EXTRACT_REJECTED = "extract_rejected"
 #: A billed jev response without a request id. Accounting only, except that a re-ask after a page
 #: halving replays it as its final failure (PI ruling 75 a; :meth:`RequestJournal.ask`, ``reask``).
 JEV_UNIDENTIFIED = "jev_unidentified"
+#: RC-D-053 (PI ruling s57): one failed attempt of a journaled extractor / X35 call that raised a transient
+#: Anthropic error (:func:`g3o.extract.transient.is_transient`), written (fsynced) before the wait and the next
+#: attempt, so ruling 135 a's goal holds with an in-code retry. Accounting only: never replayed, never counted
+#: towards :data:`EXTRACT_REJECT_CAP` or the X35 cap, not in ``usage()`` / ``extractor_usages()`` /
+#: ``x35_usages()`` (no response, unpriced as 131.1 b accepts; now on record), and they use no 104 b re-ask.
+EXTRACT_TRANSIENT = "extract_transient"
+X35_TRANSIENT = "x35_transient"
+#: RC-D-053 (PI ruling s64): an extractor request the provider refused with a 400 "prompt is too long". Not
+#: billed, not retried, never counted; the per-page stage holds the institution ``oversize_page``.
+EXTRACT_TOO_LONG = "extract_too_long"
 ACCOUNTING_KINDS = frozenset({JEV_UNIDENTIFIED, "jev_incomplete", "extract_failed", "x35_failed",
-                              EXTRACT_REJECTED})
+                              EXTRACT_REJECTED, EXTRACT_TRANSIENT, X35_TRANSIENT, EXTRACT_TOO_LONG})
 #: The marker a journal written before PI ruling Q163 c put on an ``x35_failed`` entry whose
 #: exception came with no response at all (``response[X35_USAGE_ABSENT] == X35_NO_RESPONSE``).
 #: Since Q163 c such a call is not journaled (as the extractor under 131.1 b), and an old entry
@@ -572,6 +583,43 @@ class ReaskSpentUnanswered(Exception):  # noqa: N818 - names the hold, as Extrac
         self.key, self.custom_id, self.kind = key, custom_id, kind
 
 
+class TransientApiExhausted(Exception):  # noqa: N818 - names the hold, as ExtractRejectCapReached does
+    """RC-D-053 (PI ruling s57): a journaled extractor or X35 call raised a transient Anthropic error on every
+    attempt of its retry policy; each attempt is journaled (``extract_transient`` / ``x35_transient``).
+
+    Chained ``from`` the last SDK error. Deliberately neither ``RuntimeError`` nor ``ValueError``, so no broad
+    per-institution handler turns it into another hold: the per-page stage holds the institution as
+    ``transient_api_hold`` and goes on, and the next run asks the request again with no PI release (no response
+    is recorded). ``call`` is ``"extract"`` or ``"x35"``; ``key`` the journal's request key; ``custom_id`` the
+    extractor request's id (None for X35); ``pass_name`` is filled in by the provider adapter."""
+
+    def __init__(self, call: str, key: str, custom_id: Any, attempts: int, last: BaseException,
+                 request_ids: Sequence[str | None] = (), pass_name: str | None = None) -> None:
+        super().__init__(f"{call} request {key} ({custom_id!r}) raised a transient Anthropic error on all "
+                         f"{attempts} attempts (last: {type(last).__name__}: {last}); RC-D-053 s57")
+        self.call, self.key, self.custom_id, self.attempts = call, key, custom_id, attempts
+        self.last, self.request_ids, self.pass_name = last, list(request_ids), pass_name
+        self.error_class, self.status_code = type(last).__name__, tr.error_record(last)["status_code"]
+
+
+class OversizeRequestRefused(Exception):  # noqa: N818 - names the hold, as ExtractRejectCapReached does
+    """RC-D-053 (PI rulings s58 / s63 / s64): an extractor request over the pre-send character limit, refused
+    *instead of* calling the extractor (``detected`` ``"pre_send"``; nothing journaled), or one the provider
+    refused with a 400 "prompt is too long" (``detected`` ``"api_400"``; one ``extract_too_long`` entry).
+
+    The per-page stage holds the institution as ``oversize_page``, naming the page; the eventual treatment of
+    oversize pages is a separate question, not ruled. Neither ``RuntimeError`` nor ``ValueError``. ``chars`` is
+    :func:`~g3o.extract.anthropic_client.request_chars` of the request, ``limit`` the limit applied."""
+
+    def __init__(self, key: str, custom_id: Any, chars: int, limit: int | None, *, detected: str = "pre_send",
+                 error: str | None = None, pass_name: str | None = None) -> None:
+        what = (f"over the pre-send limit of {limit} characters: not sent" if detected == "pre_send"
+                else f"refused by the provider ({error})")
+        super().__init__(f"extractor request {key} ({custom_id!r}) of {chars} characters {what}; RC-D-053 s58")
+        self.key, self.custom_id, self.chars, self.limit = key, custom_id, chars, limit
+        self.detected, self.error, self.pass_name = detected, error, pass_name
+
+
 def _tokens(usage: Mapping[str, Any] | None, name: str) -> int:
     value = (usage or {}).get(name)
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
@@ -635,6 +683,9 @@ class RequestJournal:
         self.live = 0
         self.replayed = 0
         self.batched = 0  # PI ruling 134: results journaled from a Message Batch
+        #: RC-D-053 s72 (this process only; per-page stage): calls that reached Anthropic / got a live response
+        self.anthropic_attempted = 0
+        self.anthropic_ok = 0
         if path.exists():
             self._load()
 
@@ -882,7 +933,51 @@ class RequestJournal:
             self._append(slot, _jev_to_json(result), _elapsed_ms(start))
         return result
 
-    def _extract(self, extract_fn: Any, prompt: Mapping[str, Any]) -> Any:
+    def _transient_call(self, call: Callable[[], Any], kind: str, request: Mapping[str, Any],
+                        prompt: Mapping[str, Any], policy: tr.TransientRetryPolicy | None, custom_id: Any,
+                        chars: int = 0) -> Any:
+        """``call()`` with RC-D-053's journaled retry (PI ruling s57). Without ``policy`` (Stage 6, PI ruling s66
+        Q5) it is ``call()`` exactly. A transient Anthropic error writes one ``kind`` entry (fsynced) per failed
+        attempt BEFORE the wait; the entry is never replayed and never counted (:data:`EXTRACT_TRANSIENT`) and
+        records the request's character count ``chars`` (PI ruling s73 a). A timeout on a request over
+        :data:`~g3o.extract.transient.BIG_REQUEST_CHARS` gets fewer attempts (s73 b,
+        :meth:`~g3o.extract.transient.TransientRetryPolicy.attempts_for`). Any other exception is raised
+        unchanged. After the last attempt: :class:`TransientApiExhausted`.
+
+        PI ruling s72: ``anthropic_attempted`` counts the attempts that reached Anthropic (a response or a
+        transient error) and ``anthropic_ok`` those that got a live response; a replay, a batch deferral or a
+        refusal before sending counts neither."""
+        if policy is None:
+            return call()
+        request_ids: list[str | None] = []
+        attempt = 1
+        while True:
+            start = time.monotonic()
+            try:
+                result = call()
+            except Exception as exc:
+                if not tr.is_transient(exc):
+                    raise
+                self.anthropic_attempted += 1
+                allowed = policy.attempts_for(exc, chars)
+                record = {**tr.error_record(exc), "attempt": attempt, "of": allowed, "request_chars": chars}
+                request_ids.append(record["request_id"])
+                self._append(self._slot(kind, request, prompt), record, _elapsed_ms(start))
+                if attempt >= allowed:
+                    key = self._key(dict(request), dict(prompt))
+                    raise TransientApiExhausted("extract" if kind == EXTRACT_TRANSIENT else "x35", key, custom_id,
+                                                attempt, exc, request_ids) from exc
+                policy.wait(attempt, exc)
+                attempt += 1
+            else:
+                self.anthropic_attempted += 1
+                self.anthropic_ok += 1
+                return result
+
+    def _extract(self, extract_fn: Any, prompt: Mapping[str, Any], *, transient: tr.TransientRetryPolicy | None = None,
+                 max_request_chars: int | None = None) -> Any:
+        # RC-D-053 (PI rulings s57 / s58 / s64): ``transient`` and ``max_request_chars`` are given by the per-page
+        # stage only (:meth:`seams`); Stage 6's quote step passes neither and behaves exactly as before (s66 Q5).
         def wrapped(job: Any) -> ExtractorResult:
             request = {"custom_id": job.custom_id, "params": job.params}
             slot = self._slot("extract", request, prompt)
@@ -897,6 +992,10 @@ class RequestJournal:
                 result = stored
                 self.batched += 1
             else:
+                if max_request_chars is not None:  # RC-D-053 s58 / s63: refused before sending (and before 114 b)
+                    chars = request_chars(job.params)
+                    if chars > max_request_chars:
+                        raise OversizeRequestRefused(slot[1], job.custom_id, chars, max_request_chars)
                 call = extract_fn
                 if self.reask_authorised(slot[1]):  # PI ruling 114 b: the re-ask is used up BEFORE the call
                     self._spend_reask(slot[1])
@@ -906,7 +1005,18 @@ class RequestJournal:
                 # An exception is not recorded: asked again on resume. A call sent that died without a
                 # response (e.g. a read timeout) is therefore unjournaled and unpriced (PI ruling 131.1 b).
                 # A batch-mode extract_fn raises ``BatchDeferred`` instead of a call: nothing is recorded.
-                result = call(job)
+                # RC-D-053 s57: a transient Anthropic error is retried, each failed attempt journaled first.
+                try:
+                    result = self._transient_call(lambda: call(job), EXTRACT_TRANSIENT, request, prompt, transient,
+                                                  job.custom_id, request_chars(job.params))
+                except Exception as exc:
+                    if max_request_chars is None or not tr.is_prompt_too_long(exc):
+                        raise
+                    # RC-D-053 s64: the provider's 400 "prompt is too long" is held as oversize_page (not retried)
+                    self._append(self._slot(EXTRACT_TOO_LONG, request, prompt), tr.error_record(exc),
+                                 _elapsed_ms(start))
+                    raise OversizeRequestRefused(slot[1], job.custom_id, request_chars(job.params), max_request_chars,
+                                                 detected="api_400", error=tr.error_record(exc)["error"]) from exc
                 self.live += 1
             response = asdict(result)
             if response.get("batch_id") is None:  # a live call: its entry is written as before PI ruling 134
@@ -954,7 +1064,8 @@ class RequestJournal:
         wrapped.spent_unanswered = spent_unanswered  # type: ignore[attr-defined]
         return wrapped
 
-    def _entail(self, entail_fn: Any, prompt: Mapping[str, Any]) -> Any:
+    def _entail(self, entail_fn: Any, prompt: Mapping[str, Any], *,
+                transient: tr.TransientRetryPolicy | None = None) -> Any:
         # An X35 client that reports its response's own usage (``entail_with_usage``, e.g.
         # ``v27_entry.LazyX35``; PI ruling 139 a) has it journaled per request, on the ``x35``
         # entry (a non-answer's too, Q169 b below) or, for another billed exception, on the
@@ -973,7 +1084,15 @@ class RequestJournal:
         # ``support_check.X35_NON_ANSWER``, probability ``None``, the error under ``non_answer``
         # and the billed response's ``usage`` (priced, Q158 a), and returned, not raised: only
         # that check fails (``entailment_probability_unavailable``) and the institution goes on.
+        # RC-D-053 (PI ruling s57): with ``transient`` (the per-page stage only) a transient Anthropic error is
+        # retried, each failed attempt journaled ``x35_transient`` first; when the attempts are spent the call
+        # raises ``TransientApiExhausted`` (not journaled as ``x35_failed``: no response came back).
         with_usage = getattr(entail_fn, "entail_with_usage", None)
+
+        def ask(question: str, text: str) -> tuple[Entailment, dict[str, Any] | None]:
+            if callable(with_usage):
+                return with_usage(question, text)
+            return entail_fn(question, text), None
 
         def wrapped(question: str, text: str) -> Entailment:
             request = {"question": question, "text": text}
@@ -987,10 +1106,8 @@ class RequestJournal:
             start = time.monotonic()
             usage: dict[str, Any] | None = None
             try:
-                if callable(with_usage):
-                    answer, usage = with_usage(question, text)
-                else:
-                    answer = entail_fn(question, text)
+                answer, usage = self._transient_call(lambda: ask(question, text), X35_TRANSIENT, request, prompt,
+                                                     transient, None, len(question) + len(text))
             except X35ResponseError as exc:  # PI ruling Q169 b: a non-answer, journaled and replayed
                 self.live += 1
                 non_answer = Entailment(X35_NON_ANSWER, None)
@@ -999,6 +1116,8 @@ class RequestJournal:
                     response["usage"] = exc.usage
                 self._append(slot, response, _elapsed_ms(start))
                 return non_answer
+            except TransientApiExhausted:  # RC-D-053 s57: every attempt already journaled x35_transient
+                raise
             except Exception as exc:
                 if not hasattr(exc, "usage"):  # no response came back: not journaled (Q163 c / 131.1 b)
                     raise
@@ -1046,12 +1165,18 @@ class RequestJournal:
         self._append((EXTRACT_REJECTED, key, n), {**response, "rejected_error": error}, 0)
         return True
 
-    def seams(self, prompt: Mapping[str, Any]) -> tuple[Any, Any]:
+    def seams(self, prompt: Mapping[str, Any], *, transient: tr.TransientRetryPolicy | None = None,
+              max_request_chars: int | None = None) -> tuple[Any, Any]:
         """Wrappers that journal an extractor call and an X35 call under ``prompt`` (an extra key
         part, e.g. the models they run on): ``(wrap_extract, wrap_entail)``. Used by the per-page
-        providers (:meth:`~g3o.run.presweep.perpage_providers_v27.ExtractorPerPageProviders.with_seams`)."""
+        providers (:meth:`~g3o.run.presweep.perpage_providers_v27.ExtractorPerPageProviders.with_seams`).
+
+        RC-D-053 (PI rulings s57 / s58): ``transient`` is the journaled retry policy of both calls, and
+        ``max_request_chars`` the extractor's pre-send character limit (its 400 "prompt is too long" is then held
+        too, s64). Only the per-page stage passes them; without them the wrappers behave exactly as before."""
         prompt = dict(prompt)
-        return (lambda f: self._extract(f, prompt)), (lambda f: self._entail(f, prompt))
+        return ((lambda f: self._extract(f, prompt, transient=transient, max_request_chars=max_request_chars)),
+                (lambda f: self._entail(f, prompt, transient=transient)))
 
     def quote(self, quote_fn: QuoteFn | None) -> QuoteFn | None:
         if quote_fn is None:
@@ -1173,6 +1298,30 @@ class RequestJournal:
                 "extractor_output_tokens": sum(_tokens(r.get("usage"), "output_tokens") for r in extract),
                 "x35_calls": len(recorded("x35")), "x35_failed": len(accounted("x35_failed")),
                 "request_ms": sum(self._elapsed)}
+
+    def transient_usage(self) -> dict[str, int]:
+        """RC-D-053 s73 c: the failed transient attempts journaled (this and earlier runs), apart from
+        :meth:`usage` (which prices only answered calls and is unchanged). ``{}`` when there are none.
+
+        ``transient_attempts`` and ``transient_attempts_<ErrorClass>`` count the attempts. The worst-case
+        UNBILLED upper bound sums ``request_chars`` over the attempts whose billing is ``"unknown"`` (a timeout
+        or connection error: the request may have been processed), taking at most 1 token per character:
+        ``transient_unbilled_tokens_upper_bound_extractor`` / ``_x35`` (input tokens; an attempt journaled
+        before ``request_chars`` was recorded adds 0). Attempts the provider answered with an error status are
+        not billed and add nothing."""
+        out: dict[str, int] = {}
+        for entry in self._accounting:
+            if entry["kind"] not in (EXTRACT_TRANSIENT, X35_TRANSIENT):
+                continue
+            response = entry["response"]
+            out["transient_attempts"] = out.get("transient_attempts", 0) + 1
+            cls = f"transient_attempts_{response.get('error_class') or 'unknown'}"
+            out[cls] = out.get(cls, 0) + 1
+            if response.get("billed") == "unknown":
+                part = "extractor" if entry["kind"] == EXTRACT_TRANSIENT else "x35"
+                key = f"transient_unbilled_tokens_upper_bound_{part}"
+                out[key] = out.get(key, 0) + int(response.get("request_chars") or 0)
+        return dict(sorted(out.items()))
 
 
 # ---------------------------------------------------------------------------
@@ -1854,5 +2003,6 @@ __all__ = [
     "merged_developer_basis",
     "Stage6Metrics", "build_envelope", "hold_reasons", "independence_groups_of", "merge_values", "run_stage6_v27",
     "EXTRACT_REJECT_CAP", "IDENTITY_COLUMNS", "PI_RELEASED", "REASK_SPENT", "WIRING_STOPS", "ExtractRejectCapReached",
-    "ReaskSpentUnanswered", "UpstreamRowMalformed", "X35FailCapReached", "require_a8_form", "require_identity", "require_source_confidence_form",
+    "ReaskSpentUnanswered", "UpstreamRowMalformed", "X35FailCapReached", "EXTRACT_TOO_LONG", "EXTRACT_TRANSIENT",
+    "X35_TRANSIENT", "OversizeRequestRefused", "TransientApiExhausted", "require_a8_form", "require_identity", "require_source_confidence_form",
 ]

@@ -1068,6 +1068,110 @@ def test_v27_launch_builds_the_real_providers_and_runs_to_stage6_without_the_fol
     assert report["INST-0000001"]["consolidated_row_count"] >= 1
 
 
+def test_v27_launch_transient_errors_and_too_long_hold_and_resume_rc_d_053(tmp_path: Path, monkeypatch):
+    """RC-D-053 (RULINGS-1209 s57 / s64 / s66), free smoke through the real lazy Anthropic clients over a
+    fake SDK module (no network): quillfield's pass-1 request gets a 529 twice and one X35 call a 529 once,
+    then succeed; brackenmoor's pass-1 request gets a connection error on all six attempts (held
+    ``transient_api_hold``); valtorde's gets a 400 "prompt is too long" (held ``oversize_page``). The run
+    completes with two holds; a resume with a healthy SDK completes brackenmoor with no release, while
+    valtorde (still refused as too long) stays held."""
+    import sys
+
+    from g3o.classify import jev_page_code as jpc
+    from g3o.common import jev_client
+    from g3o.extract import transient as tr
+    from g3o.run.presweep import stage_perpage_v27 as pp
+    from g3o.run.presweep import stage_validate_v27 as svv
+    from g3o.run.presweep import v27_entry
+    from tests import _fake_anthropic_errors as fe
+    from tests.test_e2e_perpage_v27 import ANSWERS, RELATIONS, FakeJev
+
+    seen = _v27_stub_stages_1_to_4_clients(monkeypatch)
+    del seen
+    jev = FakeJev({**ANSWERS, jpc.VERDICT: lambda st: "confirms_activity" if "Copilot" in st.get("page_text", "")
+                   else "no_genai"}, RELATIONS)
+    monkeypatch.setattr(_FakeTypeSafeClient, "instances", [])
+    monkeypatch.setattr(_FakeTypeSafeClient, "answer", jev)
+    monkeypatch.setattr(jev_client.ts, "TypeSafeClient", _FakeTypeSafeClient)
+    slept: list[float] = []
+    monkeypatch.setattr(pp, "PERPAGE_TRANSIENT_POLICY", tr.TransientRetryPolicy(sleep=slept.append,
+                                                                                random=lambda: 0.0))
+    builder = _ExplicitRowValues()
+    monkeypatch.setattr(v27_entry, "perpage_inputs_builder", lambda config: builder)
+    monkeypatch.setattr(v27_entry, "follow_fetch", lambda config: None)
+    url = {k: v[3] for k, v in V27_INSTITUTIONS.items()}
+
+    def fake_sdk(script):
+        record: dict[str, list[Any]] = {"clients": [], "max_retries": [], "params": []}
+        module = _v27_fake_anthropic_module(record)
+        base = module.Anthropic
+
+        class Flaky(base):  # type: ignore[misc, valid-type]
+            def _create(self, **params):
+                user = params["messages"][0]["content"]
+                for when, errors in script:
+                    if errors and when(user):
+                        raise errors.pop(0)
+                return super()._create(**params)
+        module.Anthropic = Flaky
+        for name in dir(fe):  # the SDK's error classes, as the real module exports them
+            if name.endswith("Error"):
+                setattr(module, name, getattr(fe, name))
+        return module, record
+
+    def pass1_of(key):
+        return lambda user: f"PAGE ADDRESS: {url[key]}\n" in user and '"field_tasks"' not in user
+
+    script = [(pass1_of("quillfield"), [fe.overloaded(1), fe.overloaded(2)]),
+              (lambda user: user.startswith("<text>\n"), [fe.overloaded(3)]),  # one X35 call, once
+              (pass1_of("brackenmoor"), [fe.APIConnectionError() for _ in range(6)]),
+              (pass1_of("valtorde"), [fe.too_long() for _ in range(9)])]
+    module, record = fake_sdk(script)
+    monkeypatch.setitem(sys.modules, "anthropic", module)
+    config = _v27_config(tmp_path, v27_extractor_mode="no_batch")
+    receipt = launch(config, credentials=Credentials(**V27_KEYS), session_id="sess-v27", invocation="api")
+    summary = receipt.summary
+    run_dir = Path(summary["run_dir"])
+    assert record["max_retries"] and set(record["max_retries"]) == {0}  # ruling 135 a: the SDK never retries
+    assert all(not errors for when, errors in script[:3])  # every scripted transient was raised
+    assert summary["n_perpage_held"] == 2 and summary["n_stage6_written"] == 1
+    assert done_path(run_dir, pp.DONE_MARKER).exists()  # the pass finished: the run continued past both holds
+
+    def held(key):
+        path = inst_dir_of(run_dir, f"INST-{V27_INSTITUTIONS[key][0]:07d}") / pp.WORK_DIR / pp.HELD_FILE
+        return json.loads(path.read_text(encoding="utf-8"))["held"] if path.exists() else None
+
+    def kinds(key):
+        path = inst_dir_of(run_dir, f"INST-{V27_INSTITUTIONS[key][0]:07d}") / pp.WORK_DIR / pp.JOURNAL
+        return [json.loads(x)["kind"] for x in path.read_text(encoding="utf-8").splitlines()]
+
+    assert held("quillfield") is None
+    (b,) = held("brackenmoor")
+    assert (b["stage"], b["call"], b["pass"], b["attempts"]) == (pp.TRANSIENT_API_HOLD, "extract", "pass1", 6)
+    assert b["error_class"] == "APIConnectionError"
+    (v,) = held("valtorde")
+    assert (v["stage"], v["detected"], v["pass"]) == (pp.OVERSIZE_PAGE, "api_400", "pass1")
+    assert kinds("quillfield").count(svv.EXTRACT_TRANSIENT) == 2 and kinds("quillfield").count(svv.X35_TRANSIENT) == 1
+    assert kinds("brackenmoor").count(svv.EXTRACT_TRANSIENT) == 6 and "extract" not in kinds("brackenmoor")
+    assert kinds("valtorde").count(svv.EXTRACT_TOO_LONG) == 1 and svv.EXTRACT_TRANSIENT not in kinds("valtorde")
+    q_journal = svv.RequestJournal(inst_dir_of(run_dir, "INST-0000001") / pp.WORK_DIR / pp.JOURNAL, {},
+                                   read_only=True)
+    assert q_journal.usage()["extractor_calls"] == kinds("quillfield").count("extract")  # transients unpriced
+    assert len(slept) == 2 + 1 + 5  # the waits; none after a sixth attempt
+
+    # Resume with a healthy SDK: brackenmoor is asked again with no release; valtorde is refused again.
+    module2, record2 = fake_sdk([(pass1_of("valtorde"), [fe.too_long() for _ in range(9)])])
+    monkeypatch.setitem(sys.modules, "anthropic", module2)
+    receipt = launch(config, credentials=Credentials(**V27_KEYS), session_id="sess-v27", invocation="api")
+    assert receipt.summary["n_perpage_held"] == 1
+    assert held("brackenmoor") is None and held("valtorde")[0]["stage"] == pp.OVERSIZE_PAGE
+    for key in ("quillfield", "brackenmoor"):  # both reached Stage 6 (quillfield in the first session)
+        assert (inst_dir_of(run_dir, f"INST-{V27_INSTITUTIONS[key][0]:07d}") / "6_storage.json").exists()
+    assert not (inst_dir_of(run_dir, f"INST-{V27_INSTITUTIONS['valtorde'][0]:07d}") / "6_storage.json").exists()
+    sent = [p for p in record2["params"] if not p["messages"][0]["content"].startswith("<text>\n")]
+    assert sent and all(f"PAGE ADDRESS: {url['quillfield']}\n" not in p["messages"][0]["content"] for p in sent)
+
+
 def test_v27_launch_with_the_real_factory_is_refused_at_entry_before_any_spend(tmp_path: Path, monkeypatch):
     """With no injected mocks the real factory's dispatch is refused at entry (ruling 36 a: the default
     per-page builder; and the X35 gate, were the wording off its Q160 pin), before planning or

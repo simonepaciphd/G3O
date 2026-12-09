@@ -499,7 +499,7 @@ def _v27_journal_usage(run_dir: Path) -> dict[str, dict[str, Any]]:
                 continue
             try:
                 journal = svv.RequestJournal(path, read_only=True)
-                inst_totals = journal.usage()
+                inst_totals = {**journal.usage(), **journal.transient_usage()}  # RC-D-053 s73 c
                 inst_usages = journal.extractor_usages()
                 inst_x35 = journal.x35_usages()
             except Exception as exc:  # recorded: this stage's figure is then unpriced
@@ -515,6 +515,32 @@ def _v27_journal_usage(run_dir: Path) -> dict[str, dict[str, Any]]:
         if n_inst or failed:
             out[span] = {"totals": {"n_institutions": n_inst, **dict(sorted(totals.items()))},
                          "usages": usages, "x35_usages": x35_usages, "failed": failed}
+    return out
+
+
+def _transient_unbilled(totals: dict[str, Any], extractor_model: str, x35_model: str | None) -> dict[str, Any] | None:
+    """RC-D-053 s73 c: the worst-case unbilled spend of failed transient attempts whose billing is unknown, from
+    the journals' ``request_chars`` (at most 1 input token per character), outside every priced total.
+    ``usd`` prices the tokens at the model's standard input rate when that row is known, else None (tokens only).
+    A tiered row is priced at its ``over_threshold`` rate: the requests this bounds are the large ones."""
+    from g3o.common.pricing import pricing_for, usd
+
+    out: dict[str, Any] = {"basis": "at most 1 input token per request character; output tokens not counted"}
+    total, priced = 0.0, True
+    for part, model in (("extractor", extractor_model), ("x35", x35_model)):
+        tokens = int(totals.get(f"transient_unbilled_tokens_upper_bound_{part}") or 0)
+        if not tokens:
+            continue
+        row = pricing_for(model) if model else None
+        out[f"{part}_tokens"] = tokens
+        if row is None:
+            priced = False
+        else:
+            rates = row["tiers"]["over_threshold"] if row.get("tiers") else row  # worst case (review C1)
+            total += usd(tokens, rates["standard_input_per_1m_usd"])
+    if len(out) == 1:
+        return None
+    out["usd"] = total if priced else None
     return out
 
 
@@ -546,6 +572,9 @@ def _v27_cost_block(run_dir: Path, summary: dict[str, Any], jev_model: str,
                                  x35_usages=read["x35_usages"])
         entry = {"source": "journals_on_disk", "returned_this_session": span in returned,
                  "usage": read["totals"], **priced}
+        unbilled = _transient_unbilled(read["totals"], extractor_model, x35_model)
+        if unbilled is not None:
+            entry["transient_unbilled_upper_bound"] = unbilled
         if read["failed"]:
             entry.update(unreadable_journals=read["failed"], priced=False, total_usd=None,
                          unpriced_parts=[*priced["unpriced_parts"], "journals"])

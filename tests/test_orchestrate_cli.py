@@ -169,6 +169,22 @@ def test_a_failing_run_exits_not_green(tmp_path: Path, monkeypatch, capsys) -> N
     assert "Stage scrape died" in capsys.readouterr().err
 
 
+def test_t20_a_failing_run_writes_its_traceback_after_the_one_line(tmp_path: Path, monkeypatch, capsys) -> None:
+    """RC-D-053 s61 (a): the full traceback follows the ``run failed:`` line on stderr (the detached log)."""
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("Stage scrape died")
+
+    monkeypatch.setattr(sub, "launch", _boom)
+
+    code = main(["submit", "--config", str(_config_file(tmp_path))])
+
+    err = capsys.readouterr().err
+    assert code == EXIT_NOT_GREEN
+    line = err.index("run failed: RuntimeError: Stage scrape died")
+    tb = err.index("Traceback (most recent call last)")
+    assert line < tb and "_boom" in err[tb:] and err.rstrip().endswith("RuntimeError: Stage scrape died")
+
+
 # ---------------------------------------------------------------------------
 # submit --json — stdout is the JSON document and nothing else
 # ---------------------------------------------------------------------------

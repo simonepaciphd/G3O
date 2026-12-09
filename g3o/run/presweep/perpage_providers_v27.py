@@ -99,7 +99,10 @@ three rejections of one request (ruling 34 b / 41 a): after that the journal mak
 no call and raises :class:`~g3o.run.presweep.stage_validate_v27.ExtractRejectCapReached`
 (this adapter names the pass on it) until the PI releases the request. An
 exception raised by the injected call itself is not a response and still leaves
-the stage.
+the stage, except (RC-D-053) a transient Anthropic error the journal retried until its
+attempts were spent (``TransientApiExhausted``) and a request over the pre-send
+character limit or refused as too long (``OversizeRequestRefused``): this adapter
+names the pass on both, and the stage holds the institution.
 
 A pass-1 activity with no ``activity_name`` (the field absent, null, blank, or
 rejected by the parser) is a valid pass-1 answer, and nothing on the pass-1
@@ -174,7 +177,12 @@ from g3o.run.presweep.stage_perpage_v27 import (
     read_pass1_requests,
     record_pass1_reask,
 )
-from g3o.run.presweep.stage_validate_v27 import ExtractRejectCapReached, ReaskSpentUnanswered
+from g3o.run.presweep.stage_validate_v27 import (
+    ExtractRejectCapReached,
+    OversizeRequestRefused,
+    ReaskSpentUnanswered,
+    TransientApiExhausted,
+)
 
 ExtractFn = Callable[[ExtractorJob], ExtractorResult]
 EntailFn = Callable[[str, str], Entailment]
@@ -363,8 +371,8 @@ class _Adapter:
         authorises one more re-ask (PI ruling 104 b)."""
         try:
             result = self._call(job)
-        except ExtractRejectCapReached as exc:  # ruling 34 b / 41 a: name the pass in the hold
-            exc.pass_name = name
+        except (ExtractRejectCapReached, TransientApiExhausted, OversizeRequestRefused) as exc:
+            exc.pass_name = name  # ruling 34 b / 41 a; RC-D-053 s57 / s58: name the pass in the hold
             raise
         except ReaskSpentUnanswered as exc:  # review H-1: no call was made
             if hold_stage == PASS2_NOT_JOURNALED:
