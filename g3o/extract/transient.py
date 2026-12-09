@@ -32,7 +32,7 @@ _RETRY_AFTER_STATUSES = frozenset({429, 529})
 #: the provider's messages for a request over the context window (RC-D-053 s64; s75 adds the second wording,
 #: "input length and `max_tokens` exceed context limit ...", also a 400 invalid_request_error)
 PROMPT_TOO_LONG = "prompt is too long"
-CONTEXT_LIMIT_WORDINGS = (PROMPT_TOO_LONG, "exceed context limit", "exceeds the context window")
+CONTEXT_LIMIT_WORDINGS = (PROMPT_TOO_LONG, "exceed context limit")
 #: RC-D-053 s73: a timeout on a request of more than this many characters gets fewer attempts (BIG_TIMEOUT_ATTEMPTS)
 BIG_REQUEST_CHARS = 600_000
 BIG_TIMEOUT_ATTEMPTS = 3

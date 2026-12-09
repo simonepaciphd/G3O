@@ -39,6 +39,7 @@ def test_t1_a_same_named_class_of_another_library_never_matches():
 def test_t1_prompt_too_long_is_a_400_only_and_not_transient():
     assert tr.is_prompt_too_long(fe.too_long()) and not tr.is_transient(fe.too_long())
     assert not tr.is_prompt_too_long(fe.BadRequestError("max_tokens: 99999999 > 64000"))
+    assert not tr.is_prompt_too_long(fe.BadRequestError("Request exceeds the context window of the model"))  # unruled
     assert not tr.is_prompt_too_long(fe.InternalServerError("prompt is too long"))  # not a 400
     other = type("BadRequestError", (Exception,), {"status_code": 400, "__module__": "openai"})
     assert not tr.is_prompt_too_long(other("prompt is too long"))
@@ -105,7 +106,6 @@ def test_t2_wait_uses_the_injected_sleep_and_the_defaults_are_the_ruled_ones():
 @pytest.mark.parametrize("message", [
     "prompt is too long: 1052000 tokens > 1000000 maximum",
     "input length and `max_tokens` exceed context limit: 1000200 + 64000 > 1000000, decrease input length or `max_tokens`",
-    "Request exceeds the context window of the model",
 ])
 def test_s75_both_context_overflow_400_wordings_match(message):
     """s75: the provider's other overflow wording is held like "prompt is too long", on a 400 only."""

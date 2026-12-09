@@ -521,7 +521,8 @@ def _v27_journal_usage(run_dir: Path) -> dict[str, dict[str, Any]]:
 def _transient_unbilled(totals: dict[str, Any], extractor_model: str, x35_model: str | None) -> dict[str, Any] | None:
     """RC-D-053 s73 c: the worst-case unbilled spend of failed transient attempts whose billing is unknown, from
     the journals' ``request_chars`` (at most 1 input token per character), outside every priced total.
-    ``usd`` prices the tokens at the model's standard input rate when that row is known, else None (tokens only)."""
+    ``usd`` prices the tokens at the model's standard input rate when that row is known, else None (tokens only).
+    A tiered row is priced at its ``over_threshold`` rate: the requests this bounds are the large ones."""
     from g3o.common.pricing import pricing_for, usd
 
     out: dict[str, Any] = {"basis": "at most 1 input token per request character; output tokens not counted"}
@@ -535,7 +536,8 @@ def _transient_unbilled(totals: dict[str, Any], extractor_model: str, x35_model:
         if row is None:
             priced = False
         else:
-            total += usd(tokens, row["standard_input_per_1m_usd"])
+            rates = row["tiers"]["over_threshold"] if row.get("tiers") else row  # worst case (review C1)
+            total += usd(tokens, rates["standard_input_per_1m_usd"])
     if len(out) == 1:
         return None
     out["usd"] = total if priced else None

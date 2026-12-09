@@ -3275,7 +3275,12 @@ def test_s73_unbilled_upper_bound_priced_at_the_input_rate_when_the_model_is_kno
     model = next(m for m in PRICING if pricing_for(m) and "standard_input_per_1m_usd" in pricing_for(m))
     got = _transient_unbilled(totals, model, None)
     assert got["extractor_tokens"] == 2_000_000
-    assert got["usd"] == pytest.approx(2 * pricing_for(model)["standard_input_per_1m_usd"])
+    row = pricing_for(model)
+    rates = row["tiers"]["over_threshold"] if row.get("tiers") else row  # worst case: the long-prompt tier (C1)
+    assert got["usd"] == pytest.approx(2 * rates["standard_input_per_1m_usd"])
+    if pricing_for("claude-haiku-5-5"):
+        haiku = _transient_unbilled(totals, "claude-haiku-5-5", None)
+        assert haiku["usd"] == pytest.approx(2 * 0.50)  # $0.50/MTok over the threshold, not $0.10
     unknown = _transient_unbilled(totals, "no-such-model", None)
     assert unknown["extractor_tokens"] == 2_000_000 and unknown["usd"] is None  # tokens only
     assert _transient_unbilled({}, model, None) is None
