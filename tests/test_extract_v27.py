@@ -711,3 +711,18 @@ def test_build_jobs_end_to_end_with_mocked_batch():
     jobs, plans = build_jobs(pages)
     assert len(jobs) == 1 and plans["P1"].needs_request and not plans["P2"].needs_request
     assert jobs[0].metadata["page_id"] == "P1"
+
+
+# RC-D-053 (RULINGS-1209 s58 / s63): the pre-send character measure and its limit
+
+
+def test_t14_request_chars_counts_system_content_and_output_config():
+    from g3o.extract.anthropic_client import MAX_REQUEST_CHARS, build_params, request_chars
+
+    schema = {"type": "object", "properties": {"q": {"type": "string", "description": "é"}}}
+    params = build_params(system="S" * 10, user="U" * 1000, output_schema=schema)
+    expected = 10 + 1000 + len(json.dumps(params["output_config"], ensure_ascii=False))
+    assert request_chars(params) == expected
+    params["messages"].append({"role": "user", "content": [{"type": "text", "text": "abc"}]})
+    assert request_chars(params) == expected + 3  # content blocks: their text
+    assert MAX_REQUEST_CHARS == 900_000

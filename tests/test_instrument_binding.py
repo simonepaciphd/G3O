@@ -188,3 +188,14 @@ def test_non_streaming_maximum_matches_the_installed_sdk():
     client._calculate_nonstreaming_timeout(anthropic_client.SYNC_MAX_TOKENS, None)
     with pytest.raises(ValueError, match="Streaming is required"):
         client._calculate_nonstreaming_timeout(anthropic_client.SYNC_MAX_TOKENS + 1, None)
+
+
+def test_the_character_limit_and_the_transient_retry_policy_are_in_the_instrument_rc_d_053(tmp_path):
+    """RC-D-053 (RULINGS-1209 s66, Q8): the per-page pre-send character limit and the journaled retry policy
+    are recorded in ``extractor_configuration``."""
+    bound = binding.bind_runtime(tmp_path, settings())
+    cfg = load_instrument(tmp_path / "final" / "instruments", bound.instrument_id)["payload"]["extractor_configuration"]
+    assert cfg["max_request_chars"] == 900_000
+    retry = cfg["transient_retry"]
+    assert (retry["attempts"], retry["base_s"], retry["cap_s"], retry["retry_after_cap_s"]) == (6, 15, 300, 300)
+    assert retry["jitter"] == "equal" and retry["stop_after_consecutive_holds"] == 25

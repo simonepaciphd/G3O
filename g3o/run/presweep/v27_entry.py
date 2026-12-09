@@ -109,7 +109,11 @@ def anthropic_sdk_client(api_key: str) -> Any:
 
     ``max_retries=0`` (PI ruling 135 a): no SDK-internal retry, so every attempt is either
     journaled or raised to its caller; a retried, possibly billed attempt never goes
-    unrecorded. A raised SDK error (``anthropic.APIError``: a 401, 429 or 5xx) is neither a
+    unrecorded. RC-D-053 (PI ruling s57): the per-page stage's request journal retries a
+    transient error (429, 5xx incl. 529, connection error / timeout) itself, each failed
+    attempt journaled before the wait, and holds the institution when the attempts are spent
+    (``transient_api_hold``); this client still never retries. Any other raised SDK error
+    (``anthropic.APIError``: a 401, a 400, 408, 409, ...; in Stage 6 also a 429 or 5xx) is neither a
     ``RuntimeError`` nor a ``ValueError``, so the stages' per-institution handlers do not
     hold it: it stops the stage (the extractor and X35 alike; an error while submitting a
     Message Batch in ``all_batch``/``mix`` mode stops it after that wave's pass, the rest of

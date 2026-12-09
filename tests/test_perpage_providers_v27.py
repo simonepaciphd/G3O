@@ -23,11 +23,18 @@ from g3o.common.jev_client import JevAccountError
 from g3o.common.part_combine import NOT_COVERED
 from g3o.common.paths import institution_dir
 from g3o.common.support_check import SupportGateError
-from g3o.extract.anthropic_client import ExtractorResult
+from g3o.extract import transient as tr
+from g3o.extract.anthropic_client import (
+    MAX_REQUEST_CHARS,
+    ExtractorJob,
+    ExtractorResult,
+    request_chars,
+)
 from g3o.extract.request_v27 import field_name
 from g3o.run.presweep import perpage_providers_v27 as ppv
 from g3o.run.presweep import stage_perpage_v27 as pp
 from g3o.run.presweep import stage_validate_v27 as rt
+from tests import _fake_anthropic_errors as fe
 from tests.test_e2e_perpage_v27 import (  # noqa: F401 - _paragraph_layout is an autouse fixture
     ANSWERS,
     CLOCK,
@@ -2666,3 +2673,482 @@ def test_stage_journals_keep_extractor_usages_in_step_with_extractor_calls(tmp_p
         path = institution_dir(run_dir, inst.institution_id) / pp.WORK_DIR / pp.JOURNAL
         if path.exists():
             _agree(rt.RequestJournal(path, {}, read_only=True))
+
+
+# ---------------------------------------------------------------------------
+# RC-D-053 (RULINGS-1209 s57 / s58 / s63 / s64 / s66): journaled transient retry, oversize hold
+# ---------------------------------------------------------------------------
+
+INSTS = ("INST-0000001", "INST-0000002", "INST-0000003")
+
+
+def _no_wait(monkeypatch, slept=None):
+    """The per-page policy with the ruled attempts but no real wait (the waits are recorded in ``slept``)."""
+    slept = [] if slept is None else slept
+    monkeypatch.setattr(pp, "PERPAGE_TRANSIENT_POLICY", tr.TransientRetryPolicy(sleep=slept.append,
+                                                                                random=lambda: 0.0))
+    return slept
+
+
+def _journal_lines(path):
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def _usage_wo_ms(journal):
+    return {k: v for k, v in journal.usage().items() if k != "request_ms"}
+
+
+def _ok(job):
+    return ExtractorResult(job.custom_id, True, "{}", None, "fake-extractor-response", "msg-1", "req_ok",
+                           "end_turn", dict(USAGE))
+
+
+def test_t3_extractor_transient_retry_journals_each_attempt_before_the_wait(tmp_path):
+    """s57: 529 twice then success: two ``extract_transient`` lines, each on disk before its wait, then one
+    ``extract`` line; no rejection counted; the usage totals equal a clean success; a resume replays."""
+    job = ExtractorJob("cid-t3", {"model": "m", "system": "s", "messages": [{"role": "user", "content": "u"}],
+                                  "output_config": {}}, {})
+    path, prompt = tmp_path / "journal.jsonl", {"extractor_model": "m"}
+    seen_before_wait = []
+    policy = tr.TransientRetryPolicy(random=lambda: 0.0, sleep=lambda s: seen_before_wait.append(
+        [e["kind"] for e in _journal_lines(path)]))
+    journal = rt.RequestJournal(path, {"s": 1})
+    wrap, _ = journal.seams(prompt, transient=policy, max_request_chars=MAX_REQUEST_CHARS)
+    flaky = fe.Flaky(_ok, [fe.overloaded(1), fe.overloaded(2)])
+    assert wrap(flaky)(job).success
+    assert seen_before_wait == [["extract_transient"], ["extract_transient", "extract_transient"]]
+    lines = _journal_lines(path)
+    assert [e["kind"] for e in lines] == ["extract_transient", "extract_transient", "extract"]
+    t1, t2 = lines[0], lines[1]
+    assert t1["key"] == t2["key"] == lines[2]["key"] and (t1["n"], t2["n"]) == (0, 1) and lines[2]["n"] == 0
+    assert t1["response"] == {"error": "OverloadedError: Overloaded", "error_class": "OverloadedError",
+                              "status_code": 529, "request_id": "req_overloaded_1", "billed": False,
+                              "attempt": 1, "of": 6}
+    assert t2["response"]["attempt"] == 2 and t2["response"]["request_id"] == "req_overloaded_2"
+    assert journal.rejections(lines[2]["key"]) == 0 and journal.live == 1
+    clean = rt.RequestJournal(tmp_path / "clean.jsonl", {"s": 1})
+    clean.seams(prompt)[0](_ok)(job)
+    assert _usage_wo_ms(journal) == _usage_wo_ms(clean) and journal.extractor_usages() == clean.extractor_usages()
+    reloaded = rt.RequestJournal(path, {"s": 1})
+    assert _usage_wo_ms(reloaded) == _usage_wo_ms(clean) and reloaded.extractor_usages() == clean.extractor_usages()
+    wrap2, _ = reloaded.seams(prompt, transient=policy, max_request_chars=MAX_REQUEST_CHARS)
+    assert wrap2(lambda j: pytest.fail("asked again"))(job).success and reloaded.replayed == 1
+
+
+def test_t4_x35_transient_retry_journals_each_attempt_before_the_wait(tmp_path):
+    path, prompt = tmp_path / "journal.jsonl", {"x35_model": "m"}
+    seen_before_wait = []
+    policy = tr.TransientRetryPolicy(random=lambda: 0.0, sleep=lambda s: seen_before_wait.append(
+        [e["kind"] for e in _journal_lines(path)]))
+    journal = rt.RequestJournal(path, {"s": 1})
+    _, wrap = journal.seams(prompt, transient=policy)
+    flaky = fe.Flaky(lambda q, t: TRUE, [fe.APIConnectionError(), fe.RateLimitError("rate", request_id="req_r")])
+    assert wrap(flaky)("q?", "text") == TRUE
+    assert seen_before_wait == [["x35_transient"], ["x35_transient", "x35_transient"]]
+    lines = _journal_lines(path)
+    assert [e["kind"] for e in lines] == ["x35_transient", "x35_transient", "x35"]
+    assert lines[0]["response"]["billed"] == "unknown" and lines[1]["response"]["status_code"] == 429
+    key = lines[2]["key"]
+    assert journal.x35_failures(key) == 0 and len(journal.x35_usages()) == 1
+    assert journal.usage()["x35_calls"] == 1 and journal.usage()["x35_failed"] == 0
+    reloaded = rt.RequestJournal(path, {"s": 1})
+    assert reloaded.x35_failures(key) == 0 and len(reloaded.x35_usages()) == 1
+    assert reloaded.seams(prompt, transient=policy)[1](lambda q, t: pytest.fail("asked again"))("q?", "text") == TRUE
+
+
+def test_t5_exhaustion_journals_every_attempt_and_raises_chained(tmp_path):
+    job = ExtractorJob("cid-t5", {"model": "m", "messages": [{"role": "user", "content": "u"}]}, {})
+    path, prompt = tmp_path / "journal.jsonl", {"extractor_model": "m"}
+    slept = []
+    journal = rt.RequestJournal(path, {"s": 1})
+    wrap, wrap_x35 = journal.seams(prompt, transient=tr.TransientRetryPolicy(sleep=slept.append, random=lambda: 0.0))
+    errors = [fe.overloaded(n) for n in range(1, 7)]
+    with pytest.raises(rt.TransientApiExhausted) as info:
+        wrap(fe.Flaky(_ok, list(errors)))(job)
+    assert info.value.__cause__ is errors[-1] and info.value.attempts == 6 and info.value.call == "extract"
+    assert info.value.request_ids == [f"req_overloaded_{n}" for n in range(1, 7)]
+    assert info.value.custom_id == "cid-t5" and len(info.value.key) == 64
+    assert slept == [7.5, 15.0, 30.0, 60.0, 120.0]  # five waits, none after the last attempt
+    assert [e["kind"] for e in _journal_lines(path)] == ["extract_transient"] * 6
+    assert journal.usage()["extractor_calls"] == 0 and journal.extractor_usages() == []
+    with pytest.raises(rt.TransientApiExhausted) as x35:
+        wrap_x35(fe.Flaky(lambda q, t: TRUE, [fe.APIConnectionError() for _ in range(6)]))("q?", "t")
+    assert x35.value.call == "x35" and x35.value.custom_id is None
+    assert not issubclass(rt.TransientApiExhausted, (RuntimeError, ValueError, *pp.STAGE_STOPS))
+    assert not issubclass(rt.OversizeRequestRefused, (RuntimeError, ValueError, *pp.STAGE_STOPS))
+    # the next process asks it again (nothing recorded to replay) and the answer is journaled as usual
+    again = rt.RequestJournal(path, {"s": 1})
+    assert again.seams(prompt)[0](_ok)(job).success and again.live == 1
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+@pytest.mark.parametrize("site", ["pass1", "pass2", "x35"])
+def test_t5_exhausted_call_holds_its_institution_and_the_stage_goes_on(tmp_path, monkeypatch, site, workers):
+    """s57: retries spent: ``transient_api_hold`` in held.json (call, pass, attempts, request ids), attrition
+    detail, the other institutions complete, the pass returns; the parallel run equals the serial one."""
+    _no_wait(monkeypatch)
+    run_dir, bound, instrument, world, insts = _world(tmp_path)
+    extract, entail = FakeExtractor(world), FakeEntail()
+    if site == "x35":
+        first = []  # the first X35 request seen fails every attempt (in parallel: any institution's)
+        entail = fe.Flaky(FakeEntail(), [fe.APIConnectionError() for _ in range(6)],
+                          when=lambda q, t: (first.append((q, t)) or True) if not first else first[0] == (q, t))
+        held_inst, page = None, None
+    else:
+        stage, page = (PASS1, "p1") if site == "pass1" else (PASS2, "b1")
+        extract = fe.Flaky(extract, [fe.overloaded(n) for n in range(1, 7)],
+                           when=lambda j: j.metadata["stage"] == stage and j.metadata["page_id"] == page)
+        held_inst = "INST-0000001" if site == "pass1" else "INST-0000002"
+    ready, metrics = pp.run_perpage_v27(run_dir, insts, ask_fn=FakeJev(ANSWERS, RELATIONS, _fail_verdict),
+                                        providers=_providers(run_dir, bound, instrument, extract, entail),
+                                        page_config=bound.page_config, activity_config=bound.activity_config,
+                                        instrument=instrument, workers=workers)
+    held_inst = held_inst or (metrics.held or [None])[0]
+    assert metrics.held == [held_inst] == metrics.transient_held
+    assert [i.institution_id for i in ready] == [i for i in INSTS if i != held_inst]
+    (hold,) = _held(run_dir, held_inst)["held"]
+    assert hold["stage"] == pp.TRANSIENT_API_HOLD and hold["attempts"] == 6
+    assert hold["call"] == ("x35" if site == "x35" else "extract")
+    assert hold["pass"] == (None if site == "x35" else site)
+    assert len(hold["request_ids"]) == 6 and len(hold["request_key"]) == 64
+    assert "no pi_release.json needed" in hold["error"]
+    if page is not None:
+        assert hold["page_id"] == page and hold["status_code"] == 529 and hold["error_class"] == "OverloadedError"
+    assert any(r["institution_id"] == held_inst and r["reason"] == pp.HELD_REASON
+               and r["detail"] == f"{hold['page_id']}:{pp.TRANSIENT_API_HOLD}" for r in attrition.read_records(run_dir))
+    kind = "x35_transient" if site == "x35" else "extract_transient"
+    assert _kinds(run_dir, held_inst).count(kind) == 6
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+@pytest.mark.parametrize("error", [fe.BadRequestError("invalid_request_error: messages: bad"),
+                                   fe.AuthenticationError("401"), fe.PermissionDeniedError("403"),
+                                   fe.RequestTimeoutStatus("408"), fe.ConflictError("409")])
+def test_t6_non_transient_provider_errors_still_stop_the_stage(tmp_path, monkeypatch, error, workers):
+    """s57 / s66 Q6: a 400 (not "prompt is too long"), 401, 403, 408 or 409 propagates unchanged, no retry,
+    no transient journal line, no hold."""
+    _no_wait(monkeypatch)
+    run_dir, bound, instrument, world, insts = _world(tmp_path)
+    for flaky_x35 in (False, True):
+        extract, entail = FakeExtractor(world), FakeEntail()
+        if flaky_x35:
+            entail = fe.Flaky(entail, [error])
+        else:
+            extract = fe.Flaky(extract, [error])
+        with pytest.raises(type(error)):
+            pp.run_perpage_v27(run_dir, insts, ask_fn=FakeJev(ANSWERS, RELATIONS, _fail_verdict),
+                               providers=_providers(run_dir, bound, instrument, extract, entail),
+                               page_config=bound.page_config, activity_config=bound.activity_config,
+                               instrument=instrument, workers=workers)
+        assert not any(r["reason"] == pp.HELD_REASON for r in attrition.read_records(run_dir))
+        for inst in INSTS:
+            assert not {"extract_transient", "x35_transient", "extract_too_long"} & set(
+                _kinds(run_dir, inst) if (institution_dir(run_dir, inst) / pp.WORK_DIR / pp.JOURNAL).exists()
+                else [])
+
+
+def test_t7_transients_never_count_toward_the_rejection_cap(tmp_path):
+    """s57: 2 rejections plus any number of transients, then a third rejection -> the cap, exactly as today."""
+    job = ExtractorJob("cid-t7", {"model": "m", "messages": [{"a": 1}]}, {})
+    path, prompt = tmp_path / "journal.jsonl", {"extractor_model": "m"}
+    bad = ExtractorResult("cid-t7", True, "bad", None, usage=dict(USAGE))
+    policy = tr.TransientRetryPolicy(sleep=lambda s: None, random=lambda: 0.0)
+    for _ in range(2):
+        _journal_call(path, job, prompt, bad, reject=True)
+    for _ in range(3):  # exhausted transient runs between the rejections
+        journal = rt.RequestJournal(path, {"s": 1})
+        with pytest.raises(rt.TransientApiExhausted):
+            journal.seams(prompt, transient=policy)[0](fe.Flaky(_ok, [fe.overloaded() for _ in range(6)]))(job)
+    journal = rt.RequestJournal(path, {"s": 1})
+    key = journal.extract_key({"custom_id": job.custom_id, "params": job.params}, prompt)
+    assert journal.rejections(key) == 2
+    wrap, _ = journal.seams(prompt, transient=policy)
+    assert wrap(fe.Flaky(lambda j: bad, [fe.overloaded(), fe.overloaded()]))(job).text == "bad"
+    assert journal.reject_extract({"custom_id": job.custom_id, "params": job.params}, prompt, "bad")
+    reloaded = rt.RequestJournal(path, {"s": 1})
+    assert reloaded.rejections(key) == 3
+    with pytest.raises(rt.ExtractRejectCapReached):
+        reloaded.seams(prompt, transient=policy)[0](lambda j: pytest.fail("called past the cap"))(job)
+    assert _kinds_at(path).count("extract_transient") == 20
+
+
+def _kinds_at(path):
+    return [e["kind"] for e in _journal_lines(path)]
+
+
+def test_t8_automatic_reattempt_pass1_pass2_and_x35_completes_without_a_release(tmp_path, monkeypatch):
+    """s57: exhausted in run 1 (pass-1 page request, pass-2 page request, an X35 call), a healthy run 2 asks
+    them again live, with no not-journaled hold and no release; the outputs equal an uninterrupted run."""
+    _no_wait(monkeypatch)
+    run_dir, bound, instrument, world, insts = _world(tmp_path, "interrupted")
+    base, _, _, base_world, base_insts = _world(tmp_path, "reference")
+    jev = FakeJev(ANSWERS, RELATIONS, _fail_verdict)
+    extract = fe.Flaky(FakeExtractor(world), [fe.overloaded() for _ in range(12)],
+                       when=lambda j: (j.metadata["stage"], j.metadata["page_id"]) in ((PASS1, "p1"), (PASS2, "b1")))
+    entail = fe.Flaky(FakeEntail(), [fe.APIConnectionError() for _ in range(6)],
+                      when=lambda q, t: extract.passed >= 2)  # after c1 pass 1: an X35 call of INST-0000003
+    ready, metrics = _run(run_dir, bound, instrument, insts, _providers(run_dir, bound, instrument, extract, entail),
+                          jev)
+    assert not ready and metrics.held == list(INSTS) == metrics.transient_held
+    calls = {i: [h["call"] for h in _held(run_dir, i)["held"]] for i in INSTS}
+    assert calls == {"INST-0000001": ["extract"], "INST-0000002": ["extract"], "INST-0000003": ["x35"]}
+    ready, metrics = _run(run_dir, bound, instrument, insts,
+                          _providers(run_dir, bound, instrument, FakeExtractor(world), FakeEntail()), jev)
+    assert [i.institution_id for i in ready] == list(INSTS) and not metrics.held
+    assert not any(r["reason"] == pp.HELD_REASON and "not_journaled" in r["detail"]
+                   for r in attrition.read_records(run_dir))
+    expected, _ = _run(base, bound, instrument, base_insts,
+                       _providers(base, bound, instrument, FakeExtractor(base_world), FakeEntail()), jev)
+    import re
+
+    def norm(items):  # the fake extractor numbers its responses per instance (msg-N / x-N): not compared
+        return re.sub(r"\b(msg|x)-\d+\b", r"\1-N", repr(items).replace("reference", "interrupted"))
+    assert norm(ready) == norm(expected)
+
+
+def _journaled_providers(run_dir, bound, instrument, path, extract, policy):
+    journal = rt.RequestJournal(path, {"s": 1})
+    base = _providers(run_dir, bound, instrument, extract, FakeEntail())
+    return journal, base.with_seams(*journal.seams(base.journal_prompt, transient=policy,
+                                                   max_request_chars=MAX_REQUEST_CHARS))
+
+
+def _is_extra(job):
+    return ppv.EXTRA_ROUND_MARK in job.custom_id[len("x27s-") + 48 if job.custom_id.startswith("x27s-")
+                                                  else len("x27-") + 48:]
+
+
+def test_t8_automatic_reattempt_activity_only_87c_without_a_105b_hold(tmp_path):
+    """s57 at the 87 c activity-only request: exhausted, then a fresh adapter on the same journal sends it
+    live (no ``activity_only_request_not_journaled``), with its first-round request replayed."""
+    from g3o.classify.question_rounds import verdict_flipped_to_confirms
+
+    run_dir, bound, instrument, world, page = _flip_world(tmp_path)
+    result, _, records, page_round_of = _flipped_round(run_dir, bound, page)
+    path = tmp_path / "journal87c.jsonl"
+    policy = tr.TransientRetryPolicy(sleep=lambda s: None, random=lambda: 0.0)
+    flaky = fe.Flaky(NoFirstRoundActivities(world), [fe.overloaded() for _ in range(6)], when=_is_activity_only)
+    journal, providers = _journaled_providers(run_dir, bound, instrument, path, flaky, policy)
+    page_round = page_round_of(providers.page_support(page, result, records))
+    assert verdict_flipped_to_confirms(page_round)
+    with pytest.raises(rt.TransientApiExhausted) as info:
+        providers.activity_input(page, page_round)
+    assert info.value.pass_name == "pass1" and flaky.raised == 6
+    healthy = NoFirstRoundActivities(world)
+    journal2, resumed = _journaled_providers(run_dir, bound, instrument, path, healthy, policy)
+    page_round2 = page_round_of(resumed.page_support(page, result, records))
+    assert [s.activity_id for s in resumed.activity_input(page, page_round2).spans] == [aid("p1")]
+    assert [_is_activity_only(j) for j in healthy.jobs] == [True] and journal2.live == 1
+
+
+def test_t8_automatic_reattempt_pass1_extra_round(tmp_path):
+    """s57 at a pass-1 extra-round request (46 a): exhausted, then asked again live by a fresh adapter."""
+    from g3o.classify.jev_page_code import PageCodeResult
+    from g3o.common.artifact_io import read_artifact
+    from g3o.run.presweep import stage_page_code
+
+    run_dir, bound, instrument, world, insts = _world(tmp_path)
+    _run(run_dir, bound, instrument, [i for i in insts if i.institution_id == "INST-0000001"],
+         _providers(run_dir, bound, instrument, FakeExtractor(world), FakeEntail()), FakeJev(ANSWERS, RELATIONS))
+    page = world.pages["p1"].input
+    result = PageCodeResult.from_json(read_artifact(stage_page_code.artifact_path(run_dir, page.institution_id,
+                                                                                  page.url)))
+    records = [r for r in result.records if r.coder_type == "classifier" and r.chosen_value != NOT_COVERED]
+    new = [r for r in records if r.item_id == "core.disclosure_form"]
+    path = tmp_path / "journal_extra.jsonl"
+    policy = tr.TransientRetryPolicy(sleep=lambda s: None, random=lambda: 0.0)
+    flaky = fe.Flaky(FakeExtractor(world), [fe.overloaded() for _ in range(6)], when=_is_extra)
+    _, providers = _journaled_providers(run_dir, bound, instrument, path, flaky, policy)
+    providers.page_support(page, result, records)
+    with pytest.raises(rt.TransientApiExhausted) as info:
+        providers.page_support(page, result, new)
+    assert info.value.pass_name == "pass1" and flaky.raised == 6
+    healthy = FakeExtractor(world)
+    journal2, resumed = _journaled_providers(run_dir, bound, instrument, path, healthy, policy)
+    resumed.page_support(page, result, records)  # replayed
+    extra = resumed.page_support(page, result, new)
+    assert [(s.item_id, s.chunk_id) for s in extra] == [(r.item_id, r.chunk_id) for r in new]
+    assert [_is_extra(j) for j in healthy.jobs] == [True]  # (its X35 checks are asked live too)
+
+
+def test_t8_automatic_reattempt_pass2_extra_round(tmp_path, monkeypatch):
+    """s57 at a pass-2 extra-round request (49 a): exhausted, then asked again live by a fresh adapter."""
+    from g3o.classify.jev_activity_code import to_pass2_page
+    from g3o.extract import pass2_support
+
+    run_dir, bound, instrument, world, insts = _world(tmp_path)
+    calls = []
+    real = ppv._Adapter.activity_support
+
+    def spy(self, inp, result, records):
+        calls.append((inp, result, tuple(records)))
+        return real(self, inp, result, records)
+    monkeypatch.setattr(ppv._Adapter, "activity_support", spy)
+    _run(run_dir, bound, instrument, insts, _providers(run_dir, bound, instrument, FakeExtractor(world),
+                                                         FakeEntail()), FakeJev(ANSWERS, RELATIONS))
+    monkeypatch.setattr(ppv._Adapter, "activity_support", real)
+    inp, result, records = calls[0]
+    full = to_pass2_page(result, inp)
+    later = []
+    for a, r in records:
+        key = (a, r.item_id, r.item_part, r.chunk_id, str(r.chosen_value), None)
+        acts = tuple(replace(x, codes=tuple(c for c in x.codes if ppv._Adapter._code_key(x.activity_id, c) == key))
+                     for x in full.activities)
+        if pass2_support.select_requests(replace(full, activities=acts)).quote_tasks:
+            later = [(a, r)]
+            break
+    assert later
+    path = tmp_path / "journal_p2.jsonl"
+    policy = tr.TransientRetryPolicy(sleep=lambda s: None, random=lambda: 0.0)
+    flaky = fe.Flaky(FakeExtractor(world), [fe.overloaded() for _ in range(6)], when=_is_extra)
+    _, providers = _journaled_providers(run_dir, bound, instrument, path, flaky, policy)
+    providers.activity_support(inp, result, records)
+    with pytest.raises(rt.TransientApiExhausted) as info:
+        providers.activity_support(inp, result, later)
+    assert info.value.pass_name == "pass2" and flaky.raised == 6
+    healthy = FakeExtractor(world)
+    journal2, resumed = _journaled_providers(run_dir, bound, instrument, path, healthy, policy)
+    assert resumed.activity_support(inp, result, later)
+    assert [_is_extra(j) for j in healthy.jobs] == [True] and journal2.live == 1
+
+
+def _chars_over(monkeypatch, pred):
+    """``request_chars`` as the journal reads it, over the limit for the params ``pred`` selects."""
+    real = rt.request_chars
+    monkeypatch.setattr(rt, "request_chars", lambda params: MAX_REQUEST_CHARS + 1 if pred(params) else real(params))
+
+
+def _page_of(params):
+    return json.loads(params["messages"][0]["content"].split("\nTASKS:\n", 1)[1])
+
+
+@pytest.mark.parametrize("site", ["pass1", "pass2"])
+def test_t10_oversize_request_is_not_sent_and_holds_its_institution(tmp_path, monkeypatch, site):
+    """s58 / s63: an extractor request over the limit is never sent (the fake records none), the institution
+    is held ``oversize_page`` with chars and limit, naming the page; the stage goes on; every later run holds
+    it again with no call."""
+    run_dir, bound, instrument, world, insts = _world(tmp_path)
+    system = bound.pass1_system if site == "pass1" else bound.pass2_system
+    target = "p1" if site == "pass1" else "b1"
+    address = f"PAGE ADDRESS: {world.pages[target].input.url}\n"
+    _chars_over(monkeypatch, lambda params: params["system"] == system and address in params["messages"][0]["content"])
+    for _ in range(2):
+        extract = FakeExtractor(world)
+        ready, metrics = _run(run_dir, bound, instrument, insts,
+                              _providers(run_dir, bound, instrument, extract, FakeEntail()),
+                              FakeJev(ANSWERS, RELATIONS, _fail_verdict))
+        held_inst = "INST-0000001" if site == "pass1" else "INST-0000002"
+        assert metrics.held == [held_inst] and not metrics.transient_held
+        assert [i.institution_id for i in ready] == [i for i in INSTS if i != held_inst]
+        assert not any(j.params["system"] == system and j.metadata["page_id"] == target for j in extract.jobs)
+        (hold,) = _held(run_dir, held_inst)["held"]
+        assert hold["stage"] == pp.OVERSIZE_PAGE and hold["page_id"] == target and hold["pass"] == site
+        assert hold["request_chars"] == MAX_REQUEST_CHARS + 1 and hold["limit_chars"] == MAX_REQUEST_CHARS
+        assert "detected" not in hold and "RULINGS-1209 s58" in hold["error"]
+        assert not {"extract_transient", "extract_too_long"} & set(_kinds(run_dir, held_inst))
+
+
+def test_t10_oversize_activity_only_request_is_not_sent(tmp_path, monkeypatch):
+    run_dir, bound, instrument, world, page = _flip_world(tmp_path)
+    result, _, records, page_round_of = _flipped_round(run_dir, bound, page)
+    _chars_over(monkeypatch, lambda params: _page_of(params)["quote_tasks"] == []
+                and _page_of(params).get("activity_task") is not None)
+    extract = NoFirstRoundActivities(world)
+    _, providers = _journaled_providers(run_dir, bound, instrument, tmp_path / "j.jsonl", extract,
+                                        tr.TransientRetryPolicy(sleep=lambda s: None))
+    page_round = page_round_of(providers.page_support(page, result, records))
+    with pytest.raises(rt.OversizeRequestRefused) as info:
+        providers.activity_input(page, page_round)
+    assert info.value.pass_name == "pass1" and info.value.chars == MAX_REQUEST_CHARS + 1
+    assert not any(_is_activity_only(j) for j in extract.jobs)
+    hold = pp._oversize_hold(page.page_id, info.value)
+    assert hold["stage"] == pp.OVERSIZE_PAGE and hold["page_id"] == page.page_id
+
+
+def test_t10_provider_400_prompt_too_long_holds_as_oversize_page_s64(tmp_path, monkeypatch):
+    """s64: a 400 "prompt is too long" is journaled once (``extract_too_long``, not counted), not retried, and
+    held ``oversize_page`` with ``detected: api_400``; any other 400 still stops the stage (T6)."""
+    _no_wait(monkeypatch)
+    run_dir, bound, instrument, world, insts = _world(tmp_path)
+    extract = fe.Flaky(FakeExtractor(world), [fe.too_long()],
+                       when=lambda j: (j.metadata["stage"], j.metadata["page_id"]) == (PASS1, "p1"))
+    ready, metrics = _run(run_dir, bound, instrument, insts, _providers(run_dir, bound, instrument, extract,
+                                                                          FakeEntail()),
+                          FakeJev(ANSWERS, RELATIONS, _fail_verdict))
+    assert metrics.held == ["INST-0000001"] and extract.raised == 1
+    assert [i.institution_id for i in ready] == ["INST-0000002", "INST-0000003"]
+    (hold,) = _held(run_dir, "INST-0000001")["held"]
+    assert hold["stage"] == pp.OVERSIZE_PAGE and hold["detected"] == "api_400" and hold["page_id"] == "p1"
+    assert "prompt is too long" in hold["error"] and hold["limit_chars"] == MAX_REQUEST_CHARS
+    kinds = _kinds(run_dir, "INST-0000001")
+    assert kinds.count("extract_too_long") == 1 and "extract_transient" not in kinds
+    assert metrics.usage["INST-0000001"]["extractor_calls"] == kinds.count("extract")
+
+
+def test_t11_an_oversize_request_already_answered_is_replayed_not_refused(tmp_path, monkeypatch):
+    """s58: replay wins: a request recorded before the limit existed is never refused retroactively."""
+    job = ExtractorJob("cid-t11", {"model": "m", "system": "s",
+                                   "messages": [{"role": "user", "content": "x" * (MAX_REQUEST_CHARS + 10)}],
+                                   "output_config": {}}, {})
+    path, prompt = tmp_path / "journal.jsonl", {"extractor_model": "m"}
+    rt.RequestJournal(path, {"s": 1}).seams(prompt)[0](_ok)(job)  # answered before the fix
+    journal = rt.RequestJournal(path, {"s": 1})
+    wrap, _ = journal.seams(prompt, max_request_chars=MAX_REQUEST_CHARS)
+    assert wrap(lambda j: pytest.fail("sent"))(job).success and journal.replayed == 1
+    with pytest.raises(rt.OversizeRequestRefused) as info:  # its next slot has no answer: refused, not sent
+        wrap(lambda j: pytest.fail("sent"))(job)
+    assert info.value.chars == request_chars(job.params) > MAX_REQUEST_CHARS
+    assert _kinds_at(path) == ["extract"]  # nothing journaled for a refusal
+
+
+def test_t11_stage_replays_answered_requests_over_the_limit(tmp_path, monkeypatch):
+    run_dir, bound, instrument, world, insts = _world(tmp_path)
+    jev = FakeJev(ANSWERS, RELATIONS, _fail_verdict)
+    first, _ = _run(run_dir, bound, instrument, insts,
+                    _providers(run_dir, bound, instrument, FakeExtractor(world), FakeEntail()), jev)
+    _chars_over(monkeypatch, lambda params: True)  # every request is now "over the limit"
+    again = FakeExtractor(world)
+    ready, metrics = _run(run_dir, bound, instrument, insts, _providers(run_dir, bound, instrument, again,
+                                                                          FakeEntail()), jev)
+    assert [i.institution_id for i in ready] == list(INSTS) and not metrics.held and again.jobs == []
+
+
+@pytest.mark.parametrize("n", [24, 25])
+def test_consecutive_transient_holds_stop_the_pass_at_25_s66(tmp_path, monkeypatch, n):
+    """s66 (Q4): the pass stops after 25 institutions in a row held ``transient_api_hold`` (input order); 24
+    in a row then any other outcome resets the count. Serial and parallel alike."""
+    def one(inst):
+        part = pp.PerPageMetrics()
+        if int(inst[1:]) < n:  # decided by input position (workers run out of order)
+            part.held.append(inst)
+            part.transient_held.append(inst)
+        else:
+            part.ready.append(inst)
+        return part, None
+    for workers in (1, 4):
+        metrics, ready = pp.PerPageMetrics(), []
+        insts = [f"I{k:03d}" for k in range(30)]
+        if workers == 1:
+            in_a_row, err = 0, None
+            try:
+                for inst in insts:
+                    part, _ = one(inst)
+                    pp._merge_metrics(metrics, part)
+                    in_a_row = pp._transient_streak(in_a_row, part)
+            except pp.TransientApiOutage as exc:
+                err = exc
+        else:
+            monkeypatch.setattr(pp.attrition, "defer", lambda run_dir, inst: None)
+            monkeypatch.setattr(pp.attrition, "flush", lambda held: None)
+            monkeypatch.setattr(pp.attrition, "reading_as", lambda held, before: __import__("contextlib").nullcontext())
+            err = None
+            try:
+                pp._run_parallel(tmp_path, [SimpleNamespace(institution_id=i) for i in insts],
+                                 lambda inst: one(inst.institution_id), workers, metrics, ready)
+            except pp.TransientApiOutage as exc:
+                err = exc
+        if n == 25:
+            assert err is not None and err.count == 25 and err.last_institution == "I024"
+            assert metrics.transient_held == insts[:25]
+        else:
+            assert err is None and metrics.transient_held == insts[:24] and len(metrics.ready) == 6

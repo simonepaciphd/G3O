@@ -21,7 +21,13 @@ from g3o.common.instrument import build_instrument, canonical_json, sha256_text,
 from g3o.common.jev_record import load_classifier_rules
 from g3o.common.storage_fields import CODEBOOK_SHA256, FIELDS
 from g3o.extract import pass2_support, request_v27
-from g3o.extract.anthropic_client import SYNC_MAX_TOKENS, ExtractorJob, build_params
+from g3o.extract.anthropic_client import (
+    MAX_REQUEST_CHARS,
+    SYNC_MAX_TOKENS,
+    ExtractorJob,
+    build_params,
+)
+from g3o.extract.transient import TransientRetryPolicy
 from g3o.persist import page_artifact
 
 
@@ -191,6 +197,10 @@ def _prepare(settings: RuntimeSettings) -> tuple[dict[str, Any], dict[str, Any],
             # Per-page text artifact layout (PI ruling A5.1 a; recorded per the 2026-11-12 review).
             "page_artifact_format": page_artifact.PAGE_ARTIFACT_FORMAT,
             "page_artifact_separator_sha256": sha256_text(page_artifact.CHROME_SEPARATOR),
+            # RC-D-053 (PI rulings s58 / s63, s57 / s66 Q8): the per-page pre-send character limit and the
+            # journaled transient retry policy
+            "max_request_chars": MAX_REQUEST_CHARS,
+            "transient_retry": TransientRetryPolicy().record(),
         },
         "chunker_version": "page_chunks-sha256:" + chunker_hash,
         "estimator_version": "estimator-sha256:" + sha256_text(canonical_json(asdict(estimator))),
