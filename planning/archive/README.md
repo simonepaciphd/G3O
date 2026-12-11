@@ -34,3 +34,4 @@ Original baseline archives remain immutable. 2026-11-01-before-d007-approval/ pr
 - records/Delta-Lock-RC-D-045-2026-11-21.json: superseded by Delta-Lock-RC-D-046-2026-11-21.json (2026-11-21).
 - records/Delta-Lock-RC-D-046-2026-11-21.json: superseded by Delta-Lock-RC-D-051-2026-11-25.json (2026-11-25).
 - records/Delta-Lock-RC-D-051-2026-11-25.json: superseded by Delta-Lock-RC-D-052-2026-11-28.json (2026-11-28).
+- records/Delta-Lock-RC-D-052-2026-11-28.json: superseded by Delta-Lock-RC-D-053-2026-12-11.json (2026-12-11).

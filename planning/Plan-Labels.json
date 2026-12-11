@@ -4,11 +4,11 @@
     "harness": "claude-code",
     "model": "claude-opus-5-5"
   },
-  "date": "2026-11-28",
+  "date": "2026-12-11",
   "sources": {
-    "SPEC.md": "29e3cf1d4dfb185079863870cf631cfaf7b94a292bf9dbbcf897ad0a31b0dc32",
+    "SPEC.md": "bcdb7e924b4529f0508fdee4675463a8cbd59269bc345dff94f4a2b9be70fb1f",
     "RESOURCES.md": "006c755dea855ddb0309c2b70c9ae4739b55055b8324da3391023bbe2817e9e9",
-    "PLAN.md": "fce8aeb403deecc1ab1eba6646eeb1c2ebb49848e4ce67b4df455d0d69b6f3c8"
+    "PLAN.md": "f16a03bf7c181ae3153a61a239afbae3c5860d18ccab579374ab9bec9fb62780"
   },
   "labels": {
     "T-001": {
