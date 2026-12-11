@@ -1,0 +1,109 @@
+{
+ "format": "g3o-approved-delta-application-v1",
+ "delta": "RC-D-053",
+ "approval": "Simone Paci, 2026-12-11 chat: \"approved the drfat text\" approving the final RC-D-053 text (RULINGS-1210 s81); rulings 2026-12-09 chat: \"1c 2a 3correct record (you hold integrator rn), 4delta ok -- all proced ok\" (RULINGS-1209 s57-s61); \"q1b q2ok q3ok q7include -- all recs accepted\" (s62-s66); \"p1a d1i p3stay p12fine -- yes all recs\" (s67-s71); \"all as rec\" (s72-s75); 2026-12-10 chat: \"1 a 2 a 3 confirmed\" (RULINGS-1210 s76-s78)",
+ "lock": "TO-FILL-AT-LOCK (Simone Paci, <date> chat: \"<words>\"; values filled in <commit> and checked before the lock)",
+ "recorded_by": "integrator session 20261209-claude-v2-356b73d228f77fa4 (Claude Code, claude-opus-5-5), sole governance writer (DEC-012 a); s76-s78 recorded by integrator session 20261210-claude-v2-2819714df2b5ab7d (Claude Code, claude-fable-5-2); applied by integrator session 20261210-claude-v2-2819714df2b5ab7d, local commit only",
+ "locked_by": "TO-FILL-AT-LOCK",
+ "recorded_at": "2026-12-11",
+ "locked_at": "TO-FILL-AT-LOCK",
+ "baseline": "RC-BL-001 retained",
+ "SPEC_version": "v001.36 (APPROVED; LOCKED at TO-FILL-AT-LOCK)",
+ "RESOURCES_version": "unchanged by RC-D-053",
+ "preimages": "none kept: the prior state is commit 541baf7 of this branch",
+ "superseded_lock": "archive/records/Delta-Lock-RC-D-052-2026-11-28.json (moved at the lock)",
+ "artifacts": {
+  "SPEC.md": "43cc81eef8e8e6903a62a622eae5d636d0cd4bb989e250371fe98ee1012201ec",
+  "PLAN.md": "f16a03bf7c181ae3153a61a239afbae3c5860d18ccab579374ab9bec9fb62780",
+  "RESOURCES.md": "006c755dea855ddb0309c2b70c9ae4739b55055b8324da3391023bbe2817e9e9 (unchanged; re-verified 2026-12-11)",
+  "CHANGELOG.md": "self-referential: hash taken at the lock (TO-FILL-AT-LOCK)",
+  "Plan-Labels.json": "TO-FILL-AT-LOCK",
+  "page/Plan-Visual.html": "TO-FILL-AT-LOCK",
+  "deltas/RC-D-053.md": "933f8f5314ba598bc11feba23ea0e9ddefdcd79f6a27a456546a00d8f819cd2f"
+ },
+ "checks": {
+  "plan_viewer": "TO-FILL-AT-LOCK",
+  "size_bytes_SPEC_RESOURCES_PLAN": 604776,
+  "id_diff": "against 541baf7 (regex over R-/C-/N-/Q-/T-/D-/DEC-/RS-/CX-/DP- three-digit IDs in SPEC, PLAN, RESOURCES): no stable ID removed or added (the only new token is the delta's own number RC-D-053); three header lines, one history row, one SPEC section and three PLAN Progress lines added (T-030, T-075, T-076)",
+  "signed_text_check": "new SPEC section, history row, Approved-line addition, CHANGELOG row and PLAN Progress lines inserted by script from the fenced text of SPEC-patch.md (sha256 9b70c7edc849cd66ca6bbf22a4a46ee72b528f670a4127fd1aabed47d648bb60), CHANGELOG-entry.md and RC-D-053.md as approved, with only [DATE] and [APPROVAL] filled",
+  "max_request_chars": 900000,
+  "oversize_scope": "per-page extractor requests (pass 1, pass 2, extra rounds, activity-only), all batch modes; check after replay, cap and stored batch result, before the re-ask marker; X35 and Stage 6 not checked",
+  "oversize_400_backstop": "BadRequestError 400 invalid_request_error containing 'prompt is too long' or 'exceed context limit' on a per-page extractor request -> journal kind extract_too_long (not counted, not retried) and hold oversize_page with detected api_400 (s64, s75)",
+  "transient_classes": "anthropic APIStatusError 429 and >=500 (529 OverloadedError included); APIConnectionError incl. APITimeoutError; 408, 409 and every other error not transient (s57, s66 Q6)",
+  "retry_policy": "attempts 6; base 15 s doubling; cap 300 s; equal jitter; retry-after raises the wait up to the cap, never lowers it (DESIGN-fix.md 1.3; accepted s66 'all recs accepted', see RC-D-053 BUILD-POINT 1)",
+  "sdk_max_retries": 0,
+  "consecutive_transient_hold_stop": "25 (s66 Q4); the counter counts and resets only on institutions that attempted an Anthropic call; replayed institutions neither count nor reset (s72); TransientApiOutage raised after the institution is committed, no .done marker (input order)",
+  "hold_stages_new": [
+   "transient_api_hold",
+   "oversize_page"
+  ],
+  "journal_kinds_new": [
+   "extract_transient",
+   "x35_transient",
+   "extract_too_long"
+  ],
+  "stage6": "unchanged (s66 Q5)",
+  "extractor_configuration": "max_request_chars 900000; transient_retry {attempts 6, base_s 15.0, cap_s 300.0, jitter equal, retry_after_cap_s 300.0, retry_after_statuses [429, 529], transient 'anthropic 429, 5xx (529 included), connection error or timeout with no response', stop_after_consecutive_holds 25, big_request_chars 600000, big_request_timeout_attempts 3} (s66 Q8, s73). Read 2026-12-10 from the code at 27795eb (g3o/run/presweep/instrument_binding.py, TransientRetryPolicy.record() in g3o/extract/transient.py; local clone), not from the droplet's instrument record: TO-CONFIRM against that record",
+  "prompts_schemas_question_sets": "TO-FILL-AFTER-LANDING (expected unchanged from the RC-D-052 record: pass1 2c702f9f…b9f4, pass2 fbb438f5…e197, Stage 6 quote a0aff38c…7ec9, STAGE6_QUOTE_SHA256 89819490…4483, X35_INSTRUCTION_APPROVED_SHA256 6f048d60…861c, page question set b66d1f4b…46aa, activity e9da93df…157c, institution 4780cab3…bcc4, residual 8b6892c6…53eb; recompute on the landing head 27795eb and record; not recomputed as of 2026-12-10)",
+  "signed_codebook": "64a8a2d808a3eb6c4583d7c65d1a9068e557785fdb17ed11e7ffd99e4ebe7dc5 (r18, unchanged)",
+  "package": "package-sha256:34dcd59f13909202924033fbf7cccd3d6a684caa101b9cc56af38b5a68bccc84 (droplet post-deploy read 2026-12-11 about 00:15Z, equal to a local recompute from git blobs; the same method reproduces the recorded hash of 36f2c79, 255e9137…b940)",
+  "runtime_file": "v27-runtime-wave6b-rem.json sha256 9804cb6cea4ecdc74fe6203398f09a35fb0c348b4288f8d11eacbbcf8c5cca63 (s71 P6; confirmed by the PI 2026-12-10, s78 \"3 confirmed\"; equal to the wave 6b file b1641f9f…f1c4 except that approval_reference gains \"; RC-D-053 (per-page retry and hold for transient Anthropic errors; oversize-page refusal before sending; PI rulings 2026-12-09, s57 to s75)\")",
+  "instrument_id": "37dd32eedc565b8d5cf85862cb3bf8bf76a849dd7692858e4db6d45dd7b8f96a (droplet post-deploy read: deployed code 27795eb, codebook r18 and the runtime file above; supersedes c9c10d1c58ca2b31847a362caee8861e9090b9fbbfa6590b93a7427bde262b1d for new runs)",
+  "landing_head": "27795eb79059c5e02e80cb060e71c2f1244c8b02 (merge commit of PR #207, merged by the PI 2026-12-09T21:28:53Z; commits fbcebe1, 585e397, 5427a70, abef4d4 over 36f2c79); deployed on g3o-run-01 2026-12-11T00:09:43Z by the PI's own line (DEPLOYED.json: doctor_ok true, 0 warnings), after the close-out of run 3e10 verified; order held: merge, close-out finished, deploy",
+  "tests": "GitHub checks on the landing head 27795eb (check-runs API, read by the integrator 2026-12-11): codebook, test (3.12), wheel-install, coverage all completed success (2026-12-09 21:29Z to 22:48Z). TO-FILL-AT-LOCK: mapping of the RC-D-053 test plan to tests",
+  "wave6b_instruments": "run r20261128T233244Z-3e10 on c9c10d1c58ca2b31847a362caee8861e9090b9fbbfa6590b93a7427bde262b1d (36f2c79), closed out on that build (s67; run_completed 2026-12-10T22:02:31Z); remainder run (17,024 institutions = 16,639 not reached + 353 in flight at the stop + 32 hand-held) on 37dd32eedc565b8d5cf85862cb3bf8bf76a849dd7692858e4db6d45dd7b8f96a (s62), not started as of 2026-12-10; boundary per institution in the remainder frame classification.tsv column finished_in",
+  "record_correction": "RECORD-CORRECTION-32-holds.md (sha256 9d59d6c4e2349da68cc02275414bc4763bf5d03b997e962c1b5875412dd25137 at this update; re-hash if amended; amended: 25 recorded as held, 7 never reached, selection rule unrecorded, other holds 974): the 32 resume1 holds of run 3e10 were recorded as chrome-wording pi_release_malformed; run artifacts not edited",
+  "transient_timeout_large_requests": "APITimeoutError on a request strictly over 600,000 characters: 3 attempts in all; plain connection errors and smaller requests keep 6 (s73; interpretation to confirm, RC-D-053 'Integrator: open before apply' item 2)",
+  "transient_request_chars": "request_chars on every extract_transient / x35_transient line; cost block carries transient_unbilled_upper_bound (billed 'unknown' attempts only, 1 token per character, input tokens only; priced where the model rate is known, for a tiered model at its over_threshold input rate (abef4d4, C1), else tokens only); verify script counts transient lines and reports the bound (s73)",
+  "memo_disabled_log": "one WARNING with the reason whenever the persisted pre-pass memo is disabled (s74); free memo_key() check as the run user on the droplet before the remainder smoke (operational): done in the post-deploy read 2026-12-11 about 00:15Z, as user g3o it returned a key (commit 27795eb, python 3.12.3, lingua 2.2.0, pydantic 2.13.4, rapidfuzz 3.14.3)",
+  "implementation": "PR https://github.com/simonepaciphd/G3O/pull/207, branch reclass/wave6b-perpage-robust, commits fbcebe1, 585e397, 5427a70, abef4d4 over 36f2c79 (IMPL-REPORT.md; REVIEW-pass3-reconcile.md for abef4d4). Merged by the PI 2026-12-09T21:28:53Z, merge commit 27795eb79059c5e02e80cb060e71c2f1244c8b02; deployed 2026-12-11T00:09:43Z; package and instrument id under checks.package and checks.instrument_id. Local tests on record: 732 passed on 585e397 (18 modules); 7 modules re-run after 5427a70, all passed; smoke, orchestrate_cli, stage6, pi_release_reask, extract and the full suite not re-run; no run after abef4d4 recorded in the draft. GitHub checks on 27795eb: TO-FILL-AFTER-LANDING (checks.tests)",
+  "closeout_3e10": "s67: 16,992 hand-over holds placed, hold file sha256 cf5882637cc2f37f2c81523768ccf7ea7db5cc8aa759a40326371e03c5f91ed1; resume 3 launched 2026-12-09T15:49Z droplet UTC (HANDOFF-1209), ended run_completed 2026-12-10T22:02:31Z on 36f2c79, before RC-D-053 was deployed (2026-12-11T00:09:43Z). verify-closeout-3e10.sh (2026-12-10 about 23:45Z): per-page live_requests 0, replayed 81,147; hand-over institutions not held 0; per-page held.json by stage: handover pi_release_malformed 16,992, row_value_refused 966, pi_release_malformed 32, combined_value_uncarried 6, page_producer_failed 2. Stage 6: 18,061 in, 18,044 out, 17 held; 55,664 live requests. final_status (operational counts, not a prevalence estimate): NO_EVIDENCE_FOUND 70,613, PROCESSING_FAILED 20,801, EVIDENCE_FOUND 566. Spend on the reports: Stages 1-4 $47.030117, per-page $186.86545, Stage 6 $8.872511. Swap peak 5,615 MB. The 974 other per-page holds stay in 3e10 (s69)",
+  "stage6_holds_3e10": "s76 (PI 2026-12-10, \"1 a\"; P11): all 17 Stage 6 holds of 3e10 accepted as held, no second close-out resume. 12 ValueError 'core.activity_relation_cross_page: the activity form needs the activity name'; 2 APIConnectionError (INST-0466518, INST-0463169); 2 pooled_question_stopped (INST-0092074, INST-0463522); 1 missing_relation_decision alone (INST-0462184)",
+  "nul_text_rule": "s77 (PI 2026-12-10, \"2 a\"): operating rule for the remainder, not a code change. A jev_request_failed whose detail is 'NUL-bearing text cannot be altered or stored in this contract' is a known page-level failure: recorded, not a stop; any other jev_request_failed still stops. Run 3e10 has 13 such rows on 12 institutions (2026-11-30 and 12-01; 9 institutions PROCESSING_FAILED, 3 EVIDENCE_FOUND from other pages). Applied in wave6b-fix/remainder/submit-wave6b-rem.sh (the smoke gate counts only the other jev_request_failed rows and prints the NUL-text count). The eventual outcome of institutions with such an unread page is not ruled",
+  "the_32": "s68: held oversize_page only where the 900,000-character limit fires in the remainder run; the rest coded normally"
+ },
+ "notes": [
+  "USER-DECISION: amends rulings 135 a (SDK errors stop the stage), 131.1 b and Q163 c (responseless calls unjournaled) for transient errors in the per-page stage; these rulings are record-only in deltas/RC-D-038.md, so no SPEC row is restated in place.",
+  "The build is separate (T-030 write claim): PR #207 (fbcebe1, 585e397, 5427a70, abef4d4), merged 2026-12-09T21:28:53Z as 27795eb79059c5e02e80cb060e71c2f1244c8b02 and deployed 2026-12-11T00:09:43Z; this record is applied with the landing values.",
+  "Run r20261128T233244Z-3e10 cannot resume on the new instrument (instrument_binding.py:236-240); it was closed out on 36f2c79 (run_completed 2026-12-10T22:02:31Z) before RC-D-053 was deployed (s67), then the remainder runs on the new instrument (s62).",
+  "Not decided by this delta: eventual treatment of oversize pages (s58); eventual outcome of institutions with a NUL-text page (s77); release of the 974 other holds (they stay in 3e10, s69); any later release or re-run of the 17 Stage 6 holds (accepted as held, s76); the ingest design for two runs (owed before T-055; no ingest now, 138 a); wave window (s70). Review nits left as they are are listed in RC-D-053 'What this delta does NOT cover'.",
+  "The clean SPEC rewrite reserved in the RC-D-052 record as 'v001.36 or later' moves to v001.37 or later."
+ ],
+ "pending": [
+  "Remainder run: prep (frame, classification.tsv), paid 20-institution smoke (P7) and main run, none started as of 2026-12-10; the Bright Data invoice check (P13) and the cost gate come first. Done: close-out of run 3e10 finished and verified before the deploy (s67); P11 ruled (s76); memo_key() check (s74). INCONSISTENCY 1 and 2 are resolved by s68 and s67.",
+  "GitHub checks on the landing head 27795eb: not re-verified by the integrator as of 2026-12-10 (checks.tests).",
+  "Push of this governance branch (owner-run); no push/merge/deploy/paid calls by agent.",
+  "Cost gate for the remainder run (paid 20-institution smoke first, Stages 1-4 cap $150, per-page outside the cap; remainder must start by 2026-12-27, s70), PI's own paid line.",
+  "Carried from the RC-D-052 record: GitHub issue to the API maintainer, procurement and text-detection notices; the clean SPEC rewrite."
+ ],
+ "to_fill": {
+  "after_landing": [
+   "checks.extractor_configuration (confirm the code-read values against the droplet instrument record)",
+   "checks.prompts_schemas_question_sets",
+   "checks.tests",
+   "checks.implementation (GitHub checks on 27795eb)"
+  ],
+  "at_approval": [
+   "approval",
+   "recorded_by",
+   "recorded_at",
+   "SPEC_version",
+   "artifacts.SPEC.md",
+   "artifacts.PLAN.md",
+   "artifacts.CHANGELOG.md",
+   "artifacts.deltas/RC-D-053.md",
+   "checks.size_bytes_SPEC_RESOURCES_PLAN",
+   "checks.id_diff",
+   "checks.signed_text_check"
+  ],
+  "at_lock": [
+   "lock",
+   "locked_by",
+   "locked_at",
+   "artifacts.Plan-Labels.json",
+   "artifacts.page/Plan-Visual.html",
+   "checks.plan_viewer",
+   "superseded_lock (move the RC-D-052 record)"
+  ]
+ }
+}
