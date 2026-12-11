@@ -193,10 +193,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import pickle
 import re
 import threading
+import zlib
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date as iso_date
@@ -2040,6 +2042,51 @@ def _follow_rounds(run_dir: Path, inst: PerPageInstitution, states: list[_PageSt
     return None
 
 
+class CompactReady(Sequence[Stage6Institution]):
+    """The per-page stage's Stage 6 inputs, held compressed until Stage 6 reads them (procedural).
+
+    Wave 6b (r20261128T233244Z-3e10) showed the plain list growing with every institution that
+    finished (page artifact text, rows, observations: about 0.4 MB an institution, ~7 GB at
+    18k institutions, into swap). Each item is pickled and zlib-compressed on ``append`` and
+    rebuilt on access, one at a time, so a Stage 6 loop holds one institution live. Values are
+    unchanged (pickle round-trips the frozen dataclasses); order is append order; equality
+    compares item by item with any list, tuple or CompactReady, so a caller that compared the
+    list still does.
+    """
+
+    __slots__ = ("_blobs",)
+
+    def __init__(self, items: Iterable[Stage6Institution] = ()) -> None:
+        self._blobs: list[bytes] = []
+        for item in items:
+            self.append(item)
+
+    def append(self, item: Stage6Institution) -> None:
+        self._blobs.append(zlib.compress(pickle.dumps(item, pickle.HIGHEST_PROTOCOL), 1))
+
+    def __len__(self) -> int:
+        return len(self._blobs)
+
+    def __getitem__(self, index: Any) -> Any:
+        if isinstance(index, slice):
+            return [pickle.loads(zlib.decompress(b)) for b in self._blobs[index]]
+        return pickle.loads(zlib.decompress(self._blobs[index]))
+
+    def __iter__(self) -> Iterator[Stage6Institution]:
+        for blob in self._blobs:
+            yield pickle.loads(zlib.decompress(blob))
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (CompactReady, list, tuple)):
+            return len(self) == len(other) and all(a == b for a, b in zip(self, other, strict=True))
+        return NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]  # mutable, as the list it replaces
+
+    def __repr__(self) -> str:
+        return f"CompactReady(n={len(self)})"
+
+
 def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *, ask_fn: Any,
                     providers: PerPageProviders, page_config: PageCoderConfig,
                     activity_config: ActivityCoderConfig, instrument: dict[str, Any],
@@ -2047,8 +2094,11 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
                     test_only_unbound_providers: bool = False,
                     follow: Any = None,
                     workers: int = 1,
-                    ) -> tuple[list[Stage6Institution], PerPageMetrics]:
+                    ) -> tuple[CompactReady, PerPageMetrics]:
     """Code, re-gate and produce every page; return the institutions ready for Stage 6.
+
+    The ready institutions come back as a :class:`CompactReady` (a sequence held compressed,
+    one institution rebuilt at a time), not a plain list: procedural, every value unchanged.
 
     ``JevAccountError`` / budget stops propagate after the journal and
     checkpoints hold what finished; the next run resumes from them.
@@ -2089,7 +2139,7 @@ def run_perpage_v27(run_dir: Path, institutions: Iterable[PerPageInstitution], *
     clear_done(run_dir, DONE_MARKER)
     clear_done(run_dir, STAGE6_DONE_MARKER)
     metrics = PerPageMetrics()
-    ready: list[Stage6Institution] = []
+    ready = CompactReady()
     official_sites = load_run_official_sites(run_dir)  # PI ruling 70 b: read from the run folder every pass
     # The journal key binds the setup: a response recorded under another setup is never replayed.
     setup = {"setup_pointer": page_config.setup_pointer,
@@ -2301,7 +2351,7 @@ _END = object()  # the input iterator ended normally
 
 
 def _run_parallel(run_dir: Path, institutions: Iterable[PerPageInstitution], one: _InstitutionPass,
-                  workers: int, metrics: PerPageMetrics, ready: list[Stage6Institution]) -> None:
+                  workers: int, metrics: PerPageMetrics, ready: CompactReady | list[Stage6Institution]) -> None:
     """Run ``one`` over ``institutions`` on ``workers`` threads, committing in input order.
 
     - Inputs are drawn lazily, in the calling thread, at most ``2 * workers`` ahead of
@@ -2785,7 +2835,7 @@ __all__ = [
     "EXTRACT_RESPONSE_FAILED", "ExtractorResponseFailed", "HELD_REASON", "HELD_RELEASED", "NO_ACTIVITY", "NO_PAGE_CODED", "NO_PAGE_CODED_FAILED", "PRODUCER_FAILED", "STAGE_STOPS",
     "ROW_VALUE_REFUSED", "RowValueRefused", "quote_stage_as_of", "PASS2_NOT_JOURNALED", "Pass2RequestNotJournaled", "UNCARRIED_STAGE", "UncarriedCombinedValue", "InstitutionUpstream", "PageSpec", "PageUpstream", "PerPageInstitution", "PerPageMetrics",
     "FOLLOW_FAILED", "FollowWiringError", "ARCHIVE_FAILED", "PAGE_ARCHIVE_DIR", "PAGE_ARCHIVE_PENDING", "PAGE_STATE_FILES", "PageArchiveIncomplete",
-    "ACTIVITY_STATE_FILES", "archive_activity_state", "PAGE_REQUEST_STATE_FILES", "archive_page_request_state",
+    "ACTIVITY_STATE_FILES", "CompactReady", "archive_activity_state", "PAGE_REQUEST_STATE_FILES", "archive_page_request_state",
     "record_pass1_reask", "MalformedCheckpoint", "MalformedCheckpointJSON",
     "OVERSIZE_PAGE", "PERPAGE_TRANSIENT_POLICY", "TRANSIENT_API_HOLD", "TransientApiOutage",
     "PerPageProviders", "failed_page", "observation_id", "observation_supported", "produce_page",
