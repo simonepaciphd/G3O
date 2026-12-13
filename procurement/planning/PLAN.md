@@ -968,7 +968,7 @@ Ready at lock:
 | T-063 | Asenat | Issued 2026-12-13 (SD-005; T-062 satisfied) |
 | T-044 | Asenat | Issued 2026-12-13, released by T-012 |
 
-Released by T-011 + T-061 (SD-003): T-012, T-053, T-052 (packets written). Released by T-052 (2026-12-13): T-015 (packet written). The core series continues T-056 (core field) → T-051; each packet is written when the previous card is verified. T-044 follows T-012: T-012 is complete (SD-005), so T-044 is ready and its packet is written (2026-12-13). T-062 is satisfied (SD-005), so T-063 is ready and its packet is to be written; T-064 waits on T-063 and T-065. T-068 (Brazil terms) is ready and its packet is to be written; T-038 follows it. T-065 is the PI's and ready now. T-067 has no RA packet: the integrator session builds it (DEC-020). T-053 is closed as blocked; its packet is still to be reissued as a closed record.
+Released by T-011 + T-061 (SD-003): T-012, T-053, T-052 (packets written). Released by T-052 (2026-12-13): T-015 (packet written). The core series continues T-056 (core field) → T-051; each packet is written when the previous card is verified. T-044 follows T-012: T-012 is complete (SD-005), so T-044 is ready and its packet is written (2026-12-13). T-062 is satisfied (SD-005), so T-063 is ready and its packet is written (2026-12-13); T-064 waits on T-063 and T-065. T-068 (Brazil terms) is ready and its packet is written (2026-12-13); T-038 follows it. T-065 is the PI's and ready now. T-067 has no RA packet: the integrator session builds it (DEC-020). T-053 is closed as blocked; its packet is still to be reissued as a closed record.
 
 ## Spec-change control
 
