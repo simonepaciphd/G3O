@@ -1,9 +1,9 @@
 # PLAN: G3O procurement pipeline (whole pipeline, retrofit)
 
 Status: READY-WITH-BLOCKS (readiness; lock state is "Baseline lock" below)
-Spec: `procurement/planning/SPEC.md` v006 DRAFT (SD-005, 2026-12-13; awaiting the PI's LOCK). Current locked version: v005 (LOCKED 2026-12-13T12:04-05:00; SD-004; snapshot `SPEC-v005.md`). Prior lock v004 (2026-11-04T10:26-08:00; SD-003). Resources: `procurement/planning/RESOURCES.md` v001 (unchanged by SD-001-SD-005)
-Plan version: v6 DRAFT (SD-005, 2026-12-13: Brazil PNCP is the first documented run; T-062 satisfied; awaiting the PI's LOCK). v5 = SD-004, blocked sources move to the manual group (`482c3ff`); v4 = SD-003, Ainhoa out, Asenat owns the full pipeline (`486c032`), with the status update of 2026-12-13 (`5df1e36`); v3 = SD-002 jev classification (`fa04e59`); v2 = SD-001 RA-agnostic ownership (`45155ae`); v1 = the 2026-10-27 baseline (`409e00b`)
-Baseline lock: 2026-10-27T08:02-07:00, Simone Paci (chat "LOCK"); SPEC v001-draft.4 + RESOURCES v001 + PLAN v1. Re-locked 2026-10-27T08:54-07:00 (SD-001, PLAN v2); re-locked 2026-10-27T09:20-07:00, Simone Paci (chat "LOCK"): SPEC v003 + RESOURCES v001 + PLAN v3 (SD-002). re-locked 2026-11-04T10:26-08:00, Simone Paci (chat "LOCK"): SPEC v004 + RESOURCES v001 + PLAN v4 (SD-003). re-locked 2026-12-13T12:04-05:00, Simone Paci (chat "LOCK, approve as described"): SPEC v005 + RESOURCES v001 + PLAN v5 (SD-004). SD-005 (SPEC v006 + RESOURCES v001 + PLAN v6): drafted 2026-12-13, not re-locked; awaiting the PI's LOCK
+Spec: `procurement/planning/SPEC.md` v006 (LOCKED 2026-12-13T13:08-05:00; SD-005). Prior lock v005 (2026-12-13T12:04-05:00; SD-004). Resources: `procurement/planning/RESOURCES.md` v001 (unchanged by SD-001-SD-005)
+Plan version: v6 (SD-005, 2026-12-13: Brazil PNCP is the first documented run; T-062 satisfied). v5 = SD-004, blocked sources move to the manual group (`482c3ff`); v4 = SD-003, Ainhoa out, Asenat owns the full pipeline (`486c032`), with the status update of 2026-12-13 (`5df1e36`); v3 = SD-002 jev classification (`fa04e59`); v2 = SD-001 RA-agnostic ownership (`45155ae`); v1 = the 2026-10-27 baseline (`409e00b`)
+Baseline lock: 2026-10-27T08:02-07:00, Simone Paci (chat "LOCK"); SPEC v001-draft.4 + RESOURCES v001 + PLAN v1. Re-locked 2026-10-27T08:54-07:00 (SD-001, PLAN v2); re-locked 2026-10-27T09:20-07:00, Simone Paci (chat "LOCK"): SPEC v003 + RESOURCES v001 + PLAN v3 (SD-002). re-locked 2026-11-04T10:26-08:00, Simone Paci (chat "LOCK"): SPEC v004 + RESOURCES v001 + PLAN v4 (SD-003). re-locked 2026-12-13T12:04-05:00, Simone Paci (chat "LOCK, approve as described"): SPEC v005 + RESOURCES v001 + PLAN v5 (SD-004). re-locked 2026-12-13T13:08-05:00, Simone Paci (chat "LOCK"): SPEC v006 + RESOURCES v001 + PLAN v6 (SD-005)
 Source draft plan / review: `procurement/planning/Plan-Draft.md` v001-draft.1; `procurement/planning/Plan-Review.md` (both kept unchanged)
 Mode: `PLAN_ONLY` (ruling 4). RAs execute from Stage 7 handoffs. Agents launch no execution lanes. One exception, limited to T-067: DEC-020 (SD-004).
 Adjudicated: 2026-10-27, researcher session `20261027-claude-v2-0307d4d58c63fd23` (claude-opus-5-5), per `planning-adjudication-protocol.md` v0.2.
@@ -56,13 +56,14 @@ The S3 plan rulings:
   - Consequence, not decided here: T-035 cannot run as an automated run. Which source is the first documented run, or whether the Uruguay feed is re-tested first, is Q-040 (PI). DEC-008 is open again.
   - One-off execution exception (DEC-020): the integrator session builds the blocked-source record, guard and list with subagents (T-067). It covers that task only.
   - Four readings were shown to the PI before the lock and not corrected: who may mark a future source blocked is not stated; how a block is lifted is not stated; offline work on committed fixtures is not a live run; a blocked source cannot become verified.
-- **S8 / SD-005 (2026-12-13, after the v005 lock; draft, awaiting LOCK):** on Q-040, "q040 Italy or another country, whichever is easiest"; then, on the integrator's desk comparison and three questions, "1 ok 2 ok 3 yes".
+- **S8 / SD-005 (2026-12-13, after the v005 lock):** on Q-040, "q040 Italy or another country, whichever is easiest"; then, on the integrator's desk comparison and three questions, "1 ok 2 ok 3 yes".
   - Q-040 is resolved. The first documented run is Brazil PNCP (DEC-008 rev.), on the PI's criterion "whichever is easiest". The basis is a desk comparison with no live request (SPEC S8).
   - Q-028 is resolved. Brazil is assigned to Asenat Mantovani (DEC-021).
   - T-062 is satisfied, on the PI's word, by the deployed v2.7 pipeline (DEC-022). T-063 is ready. Whether the main question sets apply to procurement is T-063's job; the PI still approves the mapping (R-042).
   - T-035 keeps its ID and becomes the Brazil PNCP full run. T-038 becomes the work of widening the PNCP adapter. T-068 is new: the PNCP terms, robots and rate-limit record, before any live request.
   - Not decided, left to the PI: the Brazil window, run size and record scope (Q-041); the non-OCDS activity identity (Q-031 residual), now on the first run's path.
   - Q-006, Q-007, Q-008 and Q-010 are Uruguay questions. They no longer gate the first documented run.
+  - Five readings were shown to the PI before the lock and not corrected: Q-041 is new and the PI's (the Brazil window, run size, record types and modalities); until Q-031 is ruled, the Brazil run may proceed staged only; T-062 is recorded on the PI's word, the deployed pipeline was not checked against T-062's four items, and that check falls to T-063; confirming Brazil does not sign the API-mode checkpoint (Q-009a stays open); who writes a blocked record if T-068 finds a block is not stated.
 
 **Code and instruments:**
 - Code baseline: `procurement/main` @ `cee79b2` (RQ-001 a).
@@ -222,7 +223,7 @@ Status values: `covered` (producer complete), `planned`, `blocked` (gate named).
 
 ## Card defaults (every card inherits)
 
-- **Spec version:** `SPEC.md`, the current locked version (v005 once SD-004 is re-locked). Each handoff carries the locked version.
+- **Spec version:** `SPEC.md`, the current locked version (v006 once SD-005 is re-locked). Each handoff carries the locked version.
 - **Persona/role:**
   - RA tasks: the named RA, through the RA harness (`paci-research-lab/ra-ai-os`), with its agent under `procurement/CLAUDE.md` (RC).
   - PI tasks: Simone.
@@ -620,7 +621,7 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
   - T-068: the terms, robots and rate limits are recorded and the source is not recorded as blocked. If it is, R-045 applies and the first-run question reopens;
   - R-030: the source is `unverified_snapshot`. A full run needs the verification of T-029 (Q-038 residuals); until then only a bounded probe;
   - a spending ceiling (T-065); smoke run of 5 first; PI go for any run longer than 24 h.
-- **Not stated (for the PI):** whether confirming Brazil as the first full run also signs the API-mode checkpoint (A-006, Q-009a).
+- **Checkpoint:** confirming Brazil as the first full run does not sign the API-mode checkpoint (A-006). Q-009a stays open (reading shown before the SD-005 lock).
 - **Self-checks:**
   - all A-004 QC booleans true;
   - fetched + failed = items read;
@@ -823,6 +824,7 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 
 ### T-063 — Map the main question sets onto procurement (new; SD-002)
 - **Status:** ready (SD-005: T-062 is satisfied; T-061 ruled, SD-003). Packet to be written. Type: spike, one mapping. Priority: critical-path.
+- **Added by SD-005:** T-063 first checks the deployed pipeline against the four things T-062 lists (the jev client and question sets, the gpt-5-nano evidence pass, Stage 6 consolidation, a pinned jev model version) and reports any that is missing. T-062 was recorded on the PI's word without that check.
 - **Spec refs:** R-009, R-035, R-042.
 - **Objective:**
   - A table of every main-pipeline question or codebook item: applies to procurement / does not apply (with reason) / applies with a procurement note.
@@ -967,7 +969,7 @@ Released by T-011 + T-061 (SD-003): T-012, T-053, T-052 (packets written). Relea
 
 ## Spec-change control
 
-- **Current spec:** `SPEC.md` v006 DRAFT (SD-005), awaiting the PI's LOCK; the current locked version is v005 (SD-004), LOCKED 2026-12-13T12:04-05:00; v004 (SD-003) LOCKED 2026-11-04T10:26-08:00; v003 (SD-002) LOCKED 2026-10-27T09:20-07:00; earlier v002 LOCKED 2026-10-27T08:54-07:00; prior lock v001-draft.4, 2026-10-27T08:02-07:00.
+- **Current spec:** `SPEC.md` v006 (SD-005), LOCKED 2026-12-13T13:08-05:00; v005 (SD-004) LOCKED 2026-12-13T12:04-05:00; v004 (SD-003) LOCKED 2026-11-04T10:26-08:00; v003 (SD-002) LOCKED 2026-10-27T09:20-07:00; earlier v002 LOCKED 2026-10-27T08:54-07:00; prior lock v001-draft.4, 2026-10-27T08:02-07:00.
 - **Delta log:** `procurement/planning/CHANGELOG.md`, created before Wave 1. The integrator session is the sole writer.
 - **Delta recipient:** Simone by email (DEC-010), forwarded to the integrator.
 - **Lane reporting contract:** card defaults. Triggers: contradiction, ambiguity, new constraint, acceptance deviation. Stop: dependent output. Continue: independent work.
@@ -1042,7 +1044,7 @@ Open questions with no task gated on them: Q-027 (timeline; no dates are committ
 ## Readiness-audit results
 
 - **Critical and high findings:** all 7 high findings resolved (PF-001-PF-004, PF-006-PF-008).
-- **Substantive decisions:** answered (U-1-U-8; SD-001-SD-004). The two parts left open are blocked tasks: the Q-039 multi-language counting and T-060 fan-out. SD-004 adds one open decision, Q-040 (the first documented run), which holds T-035. SD-005 (draft) resolves Q-040 and Q-028 and adds Q-041 (the Brazil window, run size and record scope), which holds T-035.
+- **Substantive decisions:** answered (U-1-U-8; SD-001-SD-005). The two parts left open are blocked tasks: the Q-039 multi-language counting and T-060 fan-out. SD-004 adds one open decision, Q-040 (the first documented run), which holds T-035. SD-005 resolves Q-040 and Q-028 and adds Q-041 (the Brazil window, run size and record scope), which holds T-035.
 - **Must-have spec IDs:** each has a producer and a verifier. G-006 has no producer, blocked on Q-019.
 - **DAG:** acyclic. Inputs resolve to RS IDs, predecessor outputs, or USER-SUPPLIED/EXTERNAL.
 - **Write claims:** disjoint within each wave. The core RA's lane is sequential, and the `sources.yaml` rows merge through the integrator.
@@ -1053,7 +1055,7 @@ Open questions with no task gated on them: Q-027 (timeline; no dates are committ
 - **Researcher gates:** carried in the cards, the task graph and the manifest.
 - **Delta reporting:** every lane reports by email. The sole delta-log writer is named. `Spec-Reconciliation.md` is required (T-055).
 - **Execution authorization:** `PLAN_ONLY` matches ruling 4. One exception: T-067 (DEC-020, SD-004).
-- **Plan-Visual.html:** rendered from `_assets/planning-dashboard/`; the sync badge reads "✓ plan checks pass" (SD-005 draft: 64 tasks, 71 edges, 0 issues, node check of the embedded data, 2026-12-13; not a browser check. SD-004: 63 tasks, 67 edges, 0 issues, checked 2026-12-13 by running the page's own edge rule on the embedded data in node; not a browser check. The v4 page: 62 tasks, 65 edges, headless Chrome DOM check, 2026-11-04, SD-003; the v3 page measured 61 tasks, 63 edges, so the earlier "57 tasks, 48 edges" note was stale). Columns are waves, not dates (Q-027).
+- **Plan-Visual.html:** rendered from `_assets/planning-dashboard/`; the sync badge reads "✓ plan checks pass" (SD-005: 64 tasks, 71 edges, 0 issues, node check of the embedded data, 2026-12-13; not a browser check. SD-004: 63 tasks, 67 edges, 0 issues, checked 2026-12-13 by running the page's own edge rule on the embedded data in node; not a browser check. The v4 page: 62 tasks, 65 edges, headless Chrome DOM check, 2026-11-04, SD-003; the v3 page measured 61 tasks, 63 edges, so the earlier "57 tasks, 48 edges" note was stale). Columns are waves, not dates (Q-027).
 
 ## User authorization to execute
 
