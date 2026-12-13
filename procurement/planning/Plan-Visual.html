@@ -310,8 +310,8 @@
 
 <header class="page">
   <div>
-    <h1>G3O procurement pipeline — access → core → Uruguay run → contract rows → fan-out</h1>
-    <div class="meta">PLAN.md v5 (SD-004: blocked sources move to the manual group; 2026-12-13) · columns are waves, not dates · dashed = blocked on a PI ruling or deferred · <b>click a task</b> to read it, mark it complete, or leave a note</div>
+    <h1>G3O procurement pipeline — access → core → Brazil run → contract rows → fan-out</h1>
+    <div class="meta">PLAN.md v6 draft (SD-005: Brazil PNCP is the first documented run; T-062 satisfied; 2026-12-13; awaiting LOCK) · columns are waves, not dates · dashed = blocked on a PI ruling or deferred · <b>click a task</b> to read it, mark it complete, or leave a note</div>
   </div>
   <div class="hright">
     <div class="hrow">
@@ -339,7 +339,7 @@
     <span class="key"><span class="dot" style="background:var(--simone)"></span>PI / integrator</span>
     <span class="key"><span class="dot" style="background:var(--content)"></span>Asenat — core</span>
     <span class="key"><span class="dot" style="background:var(--kit)"></span>Asenat — Italy</span>
-    <span class="key"><span class="dot" style="background:var(--build)"></span>Asenat — Uruguay</span>
+    <span class="key"><span class="dot" style="background:var(--build)"></span>Asenat — Brazil</span>
     <span class="key"><span class="dot" style="background:var(--joint)"></span>Review / external / deferred</span>
     <span class="key"><span class="edge-sample"></span>finish → start</span>
     <span class="key"><span class="edge-sample ff"></span>merge-order</span>
@@ -369,7 +369,7 @@
     <span class="key"><span class="swatch" style="background:var(--simone)"></span>PI / integrator</span>
     <span class="key"><span class="swatch" style="background:var(--content)"></span>Asenat — core</span>
     <span class="key"><span class="swatch" style="background:var(--kit)"></span>Asenat — Italy</span>
-    <span class="key"><span class="swatch" style="background:var(--build)"></span>Asenat — Uruguay</span>
+    <span class="key"><span class="swatch" style="background:var(--build)"></span>Asenat — Brazil</span>
     <span class="key"><span class="swatch" style="background:var(--joint)"></span>Review / external / deferred</span>
     <span class="key"><span class="swatch outline"></span>blocked or deferred (dashed)</span>
     <span class="key"><span class="cp-dot"></span>critical path</span>
@@ -377,7 +377,7 @@
   </div>
   <div class="frame"><div class="chart" id="chart"></div></div>
   <footer class="note">
-    <b>How to read.</b> Columns are execution waves from PLAN.md, not calendar dates; no timeline has been ruled (Q-027), so no dates are committed. W0 is work already delivered. Asenat holds the core, Italy and Uruguay lanes, so her tasks run one after another, and core and country work never share a session. Across lanes only the ← chips bind. Red dots mark the critical path: T-016 → T-017 → T-019 → T-020 → T-035 (Asenat, Uruguay) → T-041, joined by T-062 (main-pipeline jev rewrite) → T-063 → T-064 → T-035. Uruguay ARCE is recorded as blocked (SD-004), so T-035 is held on Q-040. Dashed bars are blocked on a named PI ruling (see each task) or deferred. Source of truth is PLAN.md; this page only renders it.
+    <b>How to read.</b> Columns are execution waves from PLAN.md, not calendar dates; no timeline has been ruled (Q-027), so no dates are committed. W0 is work already delivered. Asenat holds the core, Italy and Brazil lanes, so her tasks run one after another, and core and country work never share a session. Across lanes only the ← chips bind. Red dots mark the critical path: T-016 → T-017 → T-019 → T-020 → T-035 (Asenat, Brazil PNCP) → T-041, joined by T-068 → T-038 → T-035 and by T-063 → T-064 → T-035 (T-062 is satisfied, SD-005). Uruguay ARCE is recorded as blocked (SD-004); the first documented run is Brazil PNCP (SD-005), held on Q-041. Dashed bars are blocked on a named PI ruling (see each task) or deferred. Source of truth is PLAN.md; this page only renders it.
   </footer>
 </div>
 
@@ -445,7 +445,7 @@ const LANES = [
   { key: "simone", label: "PI / integ.", sec: "PI (Simone) and the integrator session acting for her (DEC-009) · rulings, access, merges · T-067 built by the integrator with subagents (one-off, DEC-020)" },
   { key: "content", label: "Asenat · core", sec: "Asenat Mantovani as core RA · shared core on procurement/main (T-061 ruled, SD-003)" },
   { key: "kit", label: "Asenat · Italy", sec: "Asenat Mantovani · Italy on procurement/italy · Italian query terms (SD-003)" },
-  { key: "build", label: "Asenat · Uruguay", sec: "Uruguay on procurement/uruguay · reassigned to Asenat (SD-003, 1a); Ainhoa Zamora is out of the project · the source is recorded as blocked (SD-004)" },
+  { key: "build", label: "Asenat · Brazil", sec: "Brazil PNCP on procurement/brazil · the first documented run (SD-005) · Uruguay ARCE is recorded as blocked (SD-004)" },
   { key: "joint", label: "Review/ext.", sec: "Coders, reproducer (not the run author), reviewer; multilingual subproject frozen; fan-out deferred until Italy settles (T-060)" },
 ];
 
@@ -476,7 +476,7 @@ const TASKS = [
     depsTxt:"done", desc:"Drafts exist (adapter interface v0.1, Uruguay run protocol, validation protocol). Sign-off happens in T-037 / Q-016." },
   { id:"T-009", lane:"content", s:2, e:3, bar:"PNCP adapter (check)",
     title4:"PNCP adapter (check)", long:"Brazil PNCP adapter — check owed", ownerShort:"RA", owner:"RA (done)",
-    depsTxt:"done", desc:"Adapter and 5-record sample exist but were not opened and have no test: a check is owed. Brazil's assignment is open (Q-028)." },
+    depsTxt:"done", desc:"Adapter and 5-record sample exist but were not opened and have no test: a check is owed. Brazil is assigned to Asenat (SD-005); the owed check is the first step of T-038." },
   { id:"T-061", lane:"simone", s:2, e:3, bar:"Assign core RA",
     title4:"Assign core RA", long:"PI assigns the core RA — done (SD-003)", ownerShort:"PI", owner:"PI (done)",
     depsTxt:"done", desc:"Ruled 2026-11-04 (SD-003): Asenat Mantovani owns the full pipeline for the moment. Every core card is hers." },
@@ -503,10 +503,10 @@ const TASKS = [
     depsTxt:"review done · edits applied · gate Q-016 for v1.0", desc:"Review accepted (SD-003). Asenat applied her eight accepted wording edits on 2026-11-09; the integrator updates three further passages on 2026-12-13. The draft stays v0.1 until the PI decides v1.0 (Q-016)." },
   { id:"T-012", lane:"kit", s:4, e:5, bar:"Italy findings note",
     title4:"Italy findings note", long:"ANAC terms/robots note in Italy row", ownerShort:"Asenat", owner:"Asenat",
-    depsTxt:"verified · ← T-011 · → T-036", desc:"Verified 2026-12-13; complete when PR #208 is merged. Record the ANAC terms, robots and blocking findings in the Italy config row. No live requests; the source stays unverified." },
+    depsTxt:"done · → T-036, T-044", desc:"Complete: PR #208 merged 2026-12-13 as 52adeaa. Record the ANAC terms, robots and blocking findings in the Italy config row. No live requests; the source stays unverified." },
   { id:"T-053", lane:"build", s:4, e:5, stretch:true, bar:"ARCE terms record",
     title4:"ARCE terms record", long:"Uruguay ARCE terms/robots/rate limits", ownerShort:"Asenat", owner:"Asenat (was Ainhoa; SD-003)",
-    depsTxt:"← T-011, T-067 · → T-035 · closing as blocked", desc:"Closing as blocked (SD-004): robots.txt returned 403 Forbidden on 2026-11-09; not circumvented. Q-023 is resolved: the source is recorded as blocked and moves to the manual group. The record is written by T-067; this card closes when it is merged." },
+    depsTxt:"← T-011, T-067 · closed as blocked", desc:"Closed as blocked (SD-004): robots.txt returned 403 Forbidden on 2026-11-09; not circumvented. The source is recorded as blocked and is in the manual group. The record was written by T-067 and merged 2026-12-13." },
   { id:"T-052", lane:"content", s:4, e:5, bar:"Replay into repo",
     title4:"Replay into repo", long:"Port n=100 replay into the repo — done", ownerShort:"Asenat", owner:"Asenat (core RA) (done)",
     depsTxt:"done · → T-019, T-045", desc:"Complete (PR #196, merged 2026-11-19 as f06e626; verified 2026-12-13): the test reproduces 132 rows, 71 absence, 61 not assessable, 48 buyers. Make the n=100 replay a repo test that uses the branch's own code, instead of the Drive copy." },
@@ -514,7 +514,7 @@ const TASKS = [
     title4:"Activity key safety", long:"Activity key via ocds_ocid; non-OCDS flag", ownerShort:"Asenat", owner:"Asenat (core RA)",
     depsTxt:"ready · ← T-011 · → T-014", desc:"Ready: packet issued 2026-12-13, released by T-052. Use the existing ocds_ocid as the activity key; non-OCDS records get a flag instead of failing." },
   { id:"T-056", lane:"content", s:4, e:5, bar:"Source languages field",
-    title4:"Source languages field", long:"Per-source languages field", ownerShort:"Asenat", owner:"Asenat (core field + Italy and Uruguay rows)",
+    title4:"Source languages field", long:"Per-source languages field", ownerShort:"Asenat", owner:"Asenat (core field + Italy, Uruguay and Brazil rows)",
     depsTxt:"← T-011 · → T-020", desc:"Add a languages field to each source row, filled by the RAs from the portal (U-3 a). Multi-language counting is open (Q-039)." },
   { id:"T-051", lane:"content", s:4, e:5, bar:"Cache-replay mode",
     title4:"Cache-replay mode", long:"--from-cache replay mode", ownerShort:"Asenat", owner:"Asenat (core RA)",
@@ -546,9 +546,9 @@ const TASKS = [
   { id:"T-025", lane:"content", s:7, e:8, stretch:true, bar:"Classifier frame",
     title4:"Classifier frame", long:"Classification frame with positives", ownerShort:"Asenat", owner:"Asenat (core RA)",
     depsTxt:"blocked: Q-015", desc:"Assemble the validation frame including positives from beyond Uruguay." },
-  { id:"T-035", lane:"build", s:6, e:7, cp:true, stretch:true, bar:"Uruguay full run",
-    title4:"Uruguay full run", long:"Uruguay full run — first archive", ownerShort:"Asenat", owner:"Asenat (was Ainhoa; SD-003)",
-    depsTxt:"← T-020, T-047, T-053, T-029 · held: Q-040 · blocked: Q-006/7/8/10", desc:"Held on Q-040 (SD-004): Uruguay ARCE is recorded as blocked, so this cannot run as an automated run. The PI rules which source is the first documented run, or whether the Uruguay feed is re-tested first. Planned as the first documented, archived run. Starts with a 5-record smoke run; PI go for runs over 24 hours." },
+  { id:"T-035", lane:"build", s:6, e:7, cp:true, stretch:true, bar:"Brazil PNCP full run",
+    title4:"Brazil PNCP full run", long:"Brazil PNCP full run — first archive", ownerShort:"Asenat", owner:"Asenat (SD-005)",
+    depsTxt:"← T-020, T-047, T-029, T-064, T-068, T-038 · blocked: Q-041, Q-038", desc:"Re-scoped by SD-005 from the Uruguay run: the first documented, archived run is Brazil PNCP. Blocked on the window, run size and record scope (Q-041). The non-OCDS activity identity (Q-031 residual) is open, so the run is staged-only until it is ruled. Starts with a 5-record smoke run; PI go for runs over 24 hours." },
   { id:"T-013", lane:"content", s:6, e:7, stretch:true, bar:"Contract re-pin",
     title4:"Contract re-pin", long:"Re-pin contract mirror to version of record", ownerShort:"Asenat", owner:"Asenat (core RA)",
     depsTxt:"blocked: Q-001-Q-003", desc:"Update the code's contract vocabulary to the version the PI rules (currently mirrors v2.0; root is v2.5)." },
@@ -566,13 +566,13 @@ const TASKS = [
     depsTxt:"← T-013, T-015, T-018, T-019, T-057", desc:"Produce the G3O contract rows at the institution × activity × source grain, plus the extension at contract grain. Several PI gates." },
   { id:"T-041", lane:"joint", s:7, e:8, cp:true, bar:"Reproduction rerun",
     title4:"Reproduction rerun", long:"Clean-checkout reproduction rerun", ownerShort:"Reproducer", owner:"Reproducer",
-    depsTxt:"← T-035, T-051 · reproducer ≠ Asenat · waits on Q-040", desc:"A second person reruns a sample from a clean clone in replay mode and diffs it on the signed field set." },
+    depsTxt:"← T-035, T-051 · reproducer ≠ Asenat · waits on Q-041", desc:"A second person reruns a sample from a clean clone in replay mode and diffs it on the signed field set." },
   { id:"T-027", lane:"content", s:9, e:10, stretch:true, bar:"Classifier report",
     title4:"Classifier report", long:"Classification validation report", ownerShort:"Asenat", owner:"Asenat (core RA)",
     depsTxt:"← T-026 · gate Q-020", desc:"Report agreement, precision and recall among retrieved records, stating that misses by the terms are unmeasured." },
   { id:"T-044", lane:"kit", s:5, e:6, bar:"Italian query terms",
     title4:"Italian query terms", long:"Italian terms in a new query-set version", ownerShort:"Asenat", owner:"Asenat",
-    depsTxt:"← T-012 · → T-036", desc:"Re-homed by SD-003: the multilingual subproject is frozen, so Asenat drafts and adopts the Italian terms as a new versioned query set." },
+    depsTxt:"ready · ← T-012 · → T-036", desc:"Ready (T-012 complete, SD-005; packet to be written). Re-homed by SD-003: the multilingual subproject is frozen, so Asenat drafts and adopts the Italian terms as a new versioned query set." },
   { id:"T-043", lane:"joint", s:4, e:8, stretch:true, bar:"Non-English typing (deferred)",
     title4:"Non-English typing (deferred)", long:"Non-English activity typing — deferred", ownerShort:"—", owner:"Deferred",
     depsTxt:"deferred", desc:"Deferred (SD-003): the multilingual subproject is frozen." },
@@ -591,9 +591,9 @@ const TASKS = [
   { id:"T-034", lane:"joint", s:8, e:9, stretch:true, bar:"Per-source fan-out",
     title4:"Per-source fan-out", long:"Per-source fan-out (template T-034.x)", ownerShort:"TBD", owner:"TBD (T-060)",
     depsTxt:"← T-031/32/33, T-029, T-060", desc:"For each source: terms record, 5-record smoke run, adapter, bounded probe, verification, full run. A source that forbids or blocks automation is recorded as blocked, not run (R-045). Uruguay fan-out is deferred (SD-003)." },
-  { id:"T-038", lane:"joint", s:8, e:9, stretch:true, bar:"Brazil PNCP",
-    title4:"Brazil PNCP", long:"Brazil PNCP", ownerShort:"TBD", owner:"TBD",
-    depsTxt:"blocked: Q-028", desc:"Brazil waits on the PI's assignment." },
+  { id:"T-038", lane:"build", s:5, e:6, cp:true, bar:"Widen PNCP adapter",
+    title4:"Widen PNCP adapter", long:"Widen the PNCP adapter from probe to full run", ownerShort:"Asenat", owner:"Asenat (SD-005)",
+    depsTxt:"← T-068, T-015, T-009 · → T-035", desc:"Revised by SD-005. First the check owed under T-009, then widen the probe adapter (last 90 days, 3 modalities, 5 pages, tenders only) to the window and record types the PI rules (Q-041), with real fixtures and tests. No request to PNCP before T-068." },
   { id:"T-039", lane:"simone", s:8, e:9, stretch:true, bar:"Manual sources",
     title4:"Manual sources", long:"41 manual sources", ownerShort:"PI", owner:"PI",
     depsTxt:"blocked: Q-024", desc:"Whether the 41 manual sources stay flagged-only or become human-collection work. Sources recorded as blocked join this group (SD-004); how manual collection works is not designed." },
@@ -623,19 +623,22 @@ const TASKS = [
     depsTxt:"← all executed tasks", desc:"Compare everything delivered against the locked spec and write Spec-Reconciliation.md." },
   { id:"T-062", lane:"joint", s:3, e:6, cp:true, bar:"Main jev rewrite (ext.)",
     title4:"Main jev rewrite (ext.)", long:"Main-pipeline jev classification rewrite (PI)", ownerShort:"PI", owner:"PI (main pipeline)",
-    depsTxt:"external · → T-063", desc:"The main G3O pipeline moves to jev for classification, with gpt-5-nano pulling the source text for each decision. Procurement reuses it, so it must land first." },
+    depsTxt:"done (PI, 2026-12-13) · → T-063", desc:"Satisfied on the PI's word (SD-005): the deployed v2.7 pipeline, main at 27795eb (PR #207). The main G3O pipeline moves to jev for classification, with gpt-5-nano pulling the source text for each decision. Procurement reuses it, so it must land first." },
   { id:"T-066", lane:"content", s:9, e:10, stretch:true, bar:"ANAC OCDS paths",
     title4:"ANAC OCDS paths", long:"Read ANAC's OCDS paths (deferred)", ownerShort:"Asenat", owner:"Asenat (core RA)",
     depsTxt:"← T-036 (real payloads) · deferred", desc:"Deferred (SD-003): relatedLot, tenderPeriod.startDate, procurementMethodDetails and multi-release packages, once real ANAC payloads exist as fixtures." },
   { id:"T-067", lane:"simone", s:4, e:5, bar:"Blocked-source record",
     title4:"Blocked-source record", long:"Blocked-source record, guard and list", ownerShort:"Integrator", owner:"Integrator session with subagents (one-off, DEC-020)",
-    depsTxt:"PR #210 open · → T-053, T-042", desc:"PR #210 open, awaits the PI's merge (SD-004): a blocked entry on a source's config row (date, finding, evidence, optional ruling), a guard that refuses a live run of a blocked source with no override, and a generated list (sources --blocked). Uruguay ARCE carries the first record. Built by the integrator session with subagents on the PI's instruction of 2026-12-13; the PI merges the PR." },
+    depsTxt:"done · → T-053, T-042", desc:"Complete: PR #210 merged 2026-12-13 as b6888be; CI green; no independent review ran (SD-004): a blocked entry on a source's config row (date, finding, evidence, optional ruling), a guard that refuses a live run of a blocked source with no override, and a generated list (sources --blocked). Uruguay ARCE carries the first record. Built by the integrator session with subagents on the PI's instruction of 2026-12-13; the PI merges the PR." },
+  { id:"T-068", lane:"build", s:4, e:5, cp:true, bar:"PNCP terms record",
+    title4:"PNCP terms record", long:"Brazil PNCP terms/robots/rate limits", ownerShort:"Asenat", owner:"Asenat (SD-005)",
+    depsTxt:"ready · → T-038, T-035", desc:"Ready (SD-005; packet to be written). Record PNCP's terms, robots and rate limits in the Brazil config row before any live request. If the source forbids or blocks automation, it is recorded as blocked (R-045) and the first-run question reopens." },
   { id:"T-065", lane:"simone", s:3, e:4, bar:"TypeSafe key + ceilings",
     title4:"TypeSafe key + ceilings", long:"TypeSafe key and spending ceilings", ownerShort:"PI", owner:"PI",
     depsTxt:"← none · → T-064", desc:"Make the TypeSafe key available through the environment and set a spending ceiling per run type, so no run spends without approval." },
-  { id:"T-063", lane:"content", s:5, e:6, cp:true, stretch:true, bar:"Question-set mapping",
+  { id:"T-063", lane:"content", s:5, e:6, cp:true, bar:"Question-set mapping",
     title4:"Question-set mapping", long:"Map main jev questions onto procurement", ownerShort:"Asenat", owner:"Asenat (core RA)",
-    depsTxt:"← T-062, T-061 · gate: PI approves", desc:"Decide which of the main pipeline's questions apply to procurement, which don't, and which procurement-only questions to add. Becomes a new codebook version." },
+    depsTxt:"ready · ← T-062, T-061 · gate: PI approves", desc:"Ready (T-062 satisfied, SD-005; packet to be written). Decide which of the main pipeline's questions apply to procurement, which don't, and which procurement-only questions to add. Becomes a new codebook version." },
   { id:"T-064", lane:"content", s:6, e:7, cp:true, stretch:true, bar:"jev classification",
     title4:"jev classification", long:"Classify notices with jev + evidence pass", ownerShort:"Asenat", owner:"Asenat (core RA)",
     depsTxt:"← T-063, T-065 · → T-014, T-018, T-035", desc:"Term search picks candidates; jev decides; procurement rules override; gpt-5-nano extracts the supporting text and English snippet." },
@@ -665,7 +668,7 @@ const EDGES = [
   ["T-040","T-049","fs"],
   ["T-020","T-035","fs"],
   ["T-047","T-035","fs"],
-  ["T-053","T-035","fs"],
+  ["T-068","T-035","fs"],
   ["T-029","T-035","fs"],
   ["T-028","T-029","fs"],
   ["T-035","T-041","fs"],
@@ -711,6 +714,10 @@ const EDGES = [
   ["T-036","T-066","fs"],
   ["T-067","T-053","fs"],
   ["T-067","T-042","fs"],
+  ["T-068","T-038","fs"],
+  ["T-038","T-035","fs"],
+  ["T-015","T-038","fs"],
+  ["T-009","T-038","fs"],
 ];
 
 const byId = Object.fromEntries(TASKS.map(t => [t.id, t]));
