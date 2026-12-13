@@ -33,6 +33,7 @@ Instruction file for Claude Code. Start Claude Code with **this folder** (`procu
 - **Small first.** Smoke-run 5 records (`--limit 5`) before anything larger, and fix every error there.
 - **Ask before any command that contacts a website.** Check robots.txt, rate limits and terms of use first, and record what you found in the source's `verification_note`.
 - A source marked `verification_status: unverified_snapshot` runs only with `--allow-unverified --limit N`.
+- A source whose terms forbid automation, or whose host blocks automated requests, carries a `blocked` field on its row in `config/sources.yaml` (`date`, `finding`, `evidence`, optional `ruling`). A blocked source is in the manual group: `run` refuses it, there is no override flag, and the block is never circumvented. `python -m pipeline.cli sources --blocked` prints the list, which comes from the rows and is not kept by hand.
 - Procurement evidence codes `adoption_stage: announced` (award) or `proposed` (tender-only). Never `production`.
 - Never emit `null` in contract-conformant output; use the contract defaults (`_NA_`, `unknown`, `none_reported`, `not_documented`).
 - Never alter or invent a `source_url` or any value the notice does not state. Never sum money across currencies.

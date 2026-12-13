@@ -4,7 +4,7 @@ Usage:
     python -m pipeline.cli run <source_id> [--limit N] [--since YYYY-MM --until YYYY-MM]
                                            [--cache-dir DIR] [--match] [--config config/sources.yaml]
     python -m pipeline.cli export <source_id>          # per-source QC CSV
-    python -m pipeline.cli sources [--mode api] [--ocds]
+    python -m pipeline.cli sources [--mode api] [--ocds] [--blocked]
 
 `--limit N` runs the small-sample smoke path (prove the whole flow on a few
 records before a full pull — standing lab rule). Run it before every full pull.
@@ -19,7 +19,7 @@ import json
 import logging
 import platform
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -35,6 +35,48 @@ MASTER_DEFAULT = _MASTER_DIR / "master_institutions.csv"
 LEDGER_DEFAULT = _MASTER_DIR / "institution_key_ledger.csv"
 
 
+_BLOCKED_REQUIRED = ("date", "finding", "evidence")
+_BLOCKED_KEYS = _BLOCKED_REQUIRED + ("ruling",)
+
+
+def blocked_info(row: dict) -> dict | None:
+    """The row's validated `blocked` mapping, or None when the row has no such field.
+
+    A blocked source forbids automation in its terms, or technically blocks
+    automated requests. It belongs to the manual group and is never fetched
+    (PI ruling 2026-12-13, Q-023). A malformed value is an error, never ignored.
+    """
+    if "blocked" not in row:
+        return None
+    source_id = row.get("source_id")
+    blocked = row["blocked"]
+    if not isinstance(blocked, dict):
+        raise SystemExit(
+            f"{source_id}: 'blocked' must be a mapping with date, finding and evidence "
+            f"(optional: ruling), got {blocked!r}. Remove the field if the source is not blocked."
+        )
+    unknown = sorted(set(blocked) - set(_BLOCKED_KEYS), key=str)
+    if unknown:
+        raise SystemExit(f"{source_id}: 'blocked' has unknown key(s) {unknown}; "
+                         f"allowed: {', '.join(_BLOCKED_KEYS)}.")
+    info = {}
+    for key in _BLOCKED_KEYS:
+        value = blocked.get(key)
+        if isinstance(value, date) and key == "date":
+            value = value.isoformat()          # an unquoted YAML date
+        if value is None and key not in _BLOCKED_REQUIRED:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise SystemExit(f"{source_id}: 'blocked.{key}' is required and must be non-empty text.")
+        info[key] = " ".join(value.split())
+    try:
+        if date.fromisoformat(info["date"]).isoformat() != info["date"]:
+            raise ValueError
+    except ValueError:
+        raise SystemExit(f"{source_id}: 'blocked.date' must be YYYY-MM-DD, got {info['date']!r}.")
+    return info
+
+
 def load_source_config(path: str, source_id: str) -> dict:
     """Pull one source's row out of config/sources.yaml, merged over defaults."""
     with open(path, "r", encoding="utf-8") as fh:
@@ -43,6 +85,7 @@ def load_source_config(path: str, source_id: str) -> dict:
     for row in data.get("sources", []) or []:
         if row.get("source_id") == source_id:
             merged = {**defaults, **row}
+            blocked_info(merged)               # a malformed `blocked` value stops here
             return merged
     raise SystemExit(
         f"source_id {source_id!r} not found in {path}. "
@@ -80,6 +123,15 @@ def build_adapter(config: dict):
 
 def cmd_run(args) -> int:
     config = load_source_config(args.config, args.source_id)
+    # `run` is the only command that fetches from a source. Offline replays build
+    # Pipeline directly over saved payloads and never pass through here.
+    blocked = blocked_info(config)
+    if blocked is not None:
+        raise SystemExit(
+            f"{args.source_id}: blocked source, recorded {blocked['date']}: {blocked['finding']} "
+            "The source is in the manual group and the pipeline does not fetch it. "
+            "There is no override; a block is never circumvented."
+        )
     if (config.get("verification_status") == "unverified_snapshot"
             and args.allow_unverified and args.limit is None):
         raise SystemExit(
@@ -214,9 +266,20 @@ def cmd_sources(args) -> int:
         rows = [r for r in rows if r.get("access_mode") == args.mode]
     if args.ocds:
         rows = [r for r in rows if r.get("is_ocds")]
+    blocked = {id(r): blocked_info(r) for r in rows}
+    if args.blocked:
+        rows = [r for r in rows if blocked[id(r)] is not None]
+        for row in rows:
+            info = blocked[id(row)]
+            print(f"{row['source_id']}  {row.get('country_iso3','')}  {info['date']}")
+            print(f"    finding: {info['finding']}")
+            print(f"    evidence: {info['evidence']}")
+        print(f"-- {len(rows)} blocked source(s)", file=sys.stderr)
+        return 0
     for row in rows:
+        marker = "  BLOCKED (manual group)" if blocked[id(row)] is not None else ""
         print(f"{row['source_id']:<70} {row.get('access_mode',''):<7} "
-              f"{'OCDS' if row.get('is_ocds') else '':<5} {row.get('country_iso3','')}")
+              f"{'OCDS' if row.get('is_ocds') else '':<5} {row.get('country_iso3','')}{marker}")
     print(f"-- {len(rows)} source(s)", file=sys.stderr)
     return 0
 
@@ -258,6 +321,9 @@ def build_parser() -> argparse.ArgumentParser:
     sources.add_argument("--config", default="config/sources.yaml")
     sources.add_argument("--mode", choices=["api", "bulk", "scrape", "manual"])
     sources.add_argument("--ocds", action="store_true", help="OCDS sources only")
+    sources.add_argument("--blocked", action="store_true",
+                         help="Blocked sources only (rows with a `blocked` field), with date, "
+                              "finding and evidence")
     sources.set_defaults(func=cmd_sources)
     return p
 

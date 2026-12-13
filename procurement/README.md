@@ -23,6 +23,8 @@ python -m pipeline.cli run <source_id> --limit 5 --since YYYY-MM --until YYYY-MM
     [--match --master <path>/master_institutions.csv --ledger <path>/institution_key_ledger.csv]
 ```
 
+A row in `config/sources.yaml` may carry an optional `blocked` field (`date`, `finding`, `evidence`, optional `ruling`) when the source's terms forbid automation or its host blocks automated requests. `run` refuses a blocked source and has no flag to override that; the source is collected manually. `python -m pipeline.cli sources --blocked` lists the blocked sources, and the normal listing marks them `BLOCKED`.
+
 The default `--master`/`--ledger` paths assume the Drive layout and do not resolve from this repo; pass them explicitly. `data_cache/` and `outputs/` are git-ignored; archive run outputs on Drive.
 
 ## CI

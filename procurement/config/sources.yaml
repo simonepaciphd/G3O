@@ -644,6 +644,17 @@ sources:
     HTTPS on this host. NOT verified: full rate limits, robots.txt/ToS,
     complete date-range coverage. verification_status intentionally left
     unverified_snapshot; only run via --allow-unverified --limit N.
+  blocked:
+    date: '2026-11-09'
+    finding: >-
+      On 2026-11-09 http://www.comprasestatales.gub.uy/robots.txt returned
+      "403 Forbidden" in a browser (Asenat Mantovani). The OCDS feed itself
+      was not tested that day. Not circumvented. The 2026-08-10 note on this
+      row says the host then served curl and browsers.
+    evidence: uruguay-source-check/2026-11-09-uy-arce-robots-txt-forbidden.png
+    ruling: >-
+      PI 2026-12-13: record and close as blocked; blocked sources move to the
+      manual group (Q-023)
 - source_id: alb_albania_electronic_procurement_system_eps_public_procurement_agency_portal
   country_iso3: ALB
   country_name: Albania

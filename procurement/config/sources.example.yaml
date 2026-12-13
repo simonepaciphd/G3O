@@ -34,6 +34,15 @@ sources:
       style: page                           # page | cursor | offset  (adapter-specific)
       page_size: 100
     notes: "Verify endpoint is live and key-free before building."
+    # Optional. Add `blocked` only when the source's terms forbid automation or
+    # the host blocks automated requests. A blocked source is in the manual
+    # group: `run` refuses it, with no override, and the block is never
+    # circumvented. List them with `python -m pipeline.cli sources --blocked`.
+    # blocked:
+    #   date: '2026-01-31'                  # date the block was observed (required)
+    #   finding: What was requested and what came back. (required)
+    #   evidence: source-check/2026-01-31-robots-txt.png   # file name or URL (required)
+    #   ruling: PI 2026-02-01               # who ruled and when (optional)
 
   # --- Example: a bulk (file download) source --------------------------------
   - source_id: aus_austender
