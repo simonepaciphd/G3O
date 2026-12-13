@@ -248,10 +248,10 @@ Status values: `covered` (producer complete), `planned`, `blocked` (gate named).
 | Task | Status | Requires (edges) | Enables | Write claim | Researcher gates | Acceptance IDs |
 |---|---|---|---|---|---|---|
 | T-011 | complete (SD-003: Ainhoa half dropped) | — | T-012, T-053 and the core cards | `procurement/italy` push | — | — |
-| T-012 | ready | T-011 | T-036 | Italy config row | — | — |
+| T-012 | verified (2026-12-13; complete when PR #208 is merged) | T-011 | T-036 | Italy config row | — | — |
 | T-013 | blocked | T-061 | T-014 | `contract.py`, `coding.py`, `docs/reference/`, `cli.py` (`contract_version` field), tests | Q-001, Q-002, Q-003 | A-001 (part) |
 | T-014 | blocked | T-013, T-015, T-016, T-017, T-018, T-019, T-064, T-061 | T-049, T-040 | `contract_rows.py`, `cli.py` export, tests | Q-001, Q-004, Q-017, Q-019, Q-026, Q-030/Q-031 residuals, Q-010 (Uruguay), first-sample PI checkpoint | A-001-A-003 |
-| T-015 | pending (core lane, after T-052) | T-011, T-061 | T-014 | `standardize.py` (flag), tests | — | — |
+| T-015 | ready (packet issued 2026-12-13; released by T-052) | T-011, T-061 | T-014 | `standardize.py` (flag), tests | — | — |
 | T-016 | pending | T-011, T-061 | T-017, T-014 | relevance schema, `store.py`, `models.py`, `cli.py` subcommand, tests | CB §8 field check; Q-022 | — |
 | T-017 | pending | T-016 | T-019, T-014 | `store.py`, `matcher.py`, `cli.py` subcommand, tests | Q-011 (completion gate) | A-002 (part) |
 | T-018 | blocked | T-016, T-017, T-064, T-061 | T-014 | procurement wiring of main Stage 6 consolidation, tests | Q-018, Q-032 residual; T-062 | — |
@@ -272,7 +272,7 @@ Status values: `covered` (producer complete), `planned`, `blocked` (gate named).
 | T-034.x | blocked; Uruguay deferred (SD-003) | mode checkpoint; T-028, T-029 | T-023, T-042 | per-source paths | owner (T-060); Q-023; window | A-005 |
 | T-035 | blocked | T-019, T-020, T-047, T-053, T-029, T-064, T-065 | T-041 | Drive run folder | Q-006, Q-007, Q-008, Q-010, Q-038; PI go above 24 h | A-004 |
 | T-036 | blocked | T-012, T-044 | — | Italy adapter, row, tests | Q-014, Q-023; Asenat adopts query set v1.x with `it` terms (A3, DEC-017) | A-005 |
-| T-037 | complete (review, SD-003); edits pending | — | — | `PP\docs\adapter-output-interface.md`: the eight accepted edits | Q-016 (v1.0) | — |
+| T-037 | complete (review, SD-003); edits applied (2026-11-09, 2026-12-13) | — | — | `PP\docs\adapter-output-interface.md`: the eight accepted edits | Q-016 (v1.0) | — |
 | T-038 | blocked | — | — | — | Q-028; Q-031 residual | — |
 | T-039 | blocked | — | T-042 | — | Q-024 | — |
 | T-040 | blocked | T-014, T-061 | T-049 | consolidation module | Q-019, Q-030/Q-031 residuals | — |
@@ -282,13 +282,13 @@ Status values: `covered` (producer complete), `planned`, `blocked` (gate named).
 | T-044 | pending (Asenat; SD-003) | T-012 | T-036 | Italian terms in a new versioned query set (`config/genai_queries.yaml` v1.x) | — (Asenat decides, DEC-017) | — |
 | T-045 | blocked | T-052 | — | Drive archive move | Q-025 | — |
 | T-046 | pending (per merge) | T-058 | — | merges | — | — |
-| T-047 | ready | T-061 | T-035 | Drive note | — | — |
+| T-047 | complete (verified 2026-12-13) | T-061 | T-035 | Drive note | — | — |
 | T-048 | ready | T-061 | — | Drive roadmap, log | — | — |
 | T-049 | pending | T-014 | — | verification files | — | A-001-A-003, A-011 |
 | T-050 | pending (per wave) | — | — | audit note | — | — |
 | T-051 | pending (core lane, after T-056) | T-011, T-061 | T-041 | `base.py`, `cli.py` (`--from-cache`), ARCE adapter read path, tests | comparison field set (A2) | A-009, A-010 |
-| T-052 | ready (first in the core lane) | T-011, T-061 | T-019, T-045 | `procurement/tools/replay.py` or `tests/test_replay_ury.py` | — | — |
-| T-053 | ready (Asenat; SD-003, 1a) | T-011 | T-035 | URY config row note | — | A-005 |
+| T-052 | complete (PR #196, verified 2026-12-13) | T-011, T-061 | T-019, T-045 | `procurement/tools/replay.py` or `tests/test_replay_ury.py` | — | — |
+| T-053 | blocked (Q-023) | T-011 | T-035 | URY config row note | — | A-005 |
 | T-054 | pending (on each ruling) | — | the unblocked cards | `SPEC.md`, `PLAN.md`, `CHANGELOG.md` (integrator only) | Simone approves each | — |
 | T-055 | pending (end) | all executed tasks | — | `Spec-Reconciliation.md` | Simone | — |
 | T-056 | pending (core lane, after T-015) | T-011 | T-020 | `config/sources.yaml` `languages` field (+ `sources.example.yaml`) | Q-039 | — |
@@ -331,11 +331,12 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 - **Done:** all four checks pass, recorded in `PP\interaction-log.csv`.
 
 ### T-012 — Record the Italy ANAC findings in the Italy config row
-- **Status:** pending. Type: document. Priority: required.
+- **Status:** verified (2026-12-13). It becomes complete when the PI merges PR #208. Type: document. Priority: required.
+- **Status note (2026-12-13):** verified by the integrator. Commits `781cf0c` and `13cd340` are on `procurement/italy`; the diff is one row; the YAML loads and `python -m pipeline.cli sources` lists the row; the five named evidence screenshots exist; CI is green on `13cd340`; the note does not contradict the log row of 2026-10-26. Q-014 and Q-023 are left open. Merge PR #208 was opened 2026-12-13. Noted: the swagger `GET /keys` endpoint is not in the note and bears on Q-014.
 - **Spec refs:** D-007, R-029, Q-014.
 - **Requires:** T-011.
 - **Objective:** the terms, robots and blocking findings are in `verification_note` of `ita_anac_bdncp_open_data_ocds`, with evidence. `verification_status` is unchanged (R-030, T-029).
-- **Status note (SD-003):** ready. Asenat reports that `781cf0c` already carries the findings; T-012 checks that against the card and closes, or adds what is missing.
+- **Status note (SD-003):** released by T-011. Asenat reports that `781cf0c` already carries the findings; T-012 checks that against the card and closes, or adds what is missing.
 - **Owner:** Asenat (`procurement/italy`).
 - **Write claim:** that row only.
 - **Self-checks:**
@@ -404,7 +405,8 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 - **Acceptance:** A-001, A-002, A-003.
 
 ### T-015 — Make activity identity safe for every source
-- **Status:** pending. Type: build. Priority: required (off the critical path).
+- **Status:** ready (released by T-052). Type: build. Priority: required (off the critical path).
+- **Status note (2026-12-13):** packet `procurement/planning/handoffs/T-015.md` issued 2026-12-13, released by T-052.
 - **Spec refs:** R-012. **Decision refs:** DEC-003 (rev.).
 - **Requires:** T-011.
 - **Objective:**
@@ -501,6 +503,7 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 
 ### T-022 — Design the stratified matcher validation sample
 - **Status:** ready (T-061 ruled, SD-003). Type: spike (one design). Priority: required.
+- **Status note (2026-12-13):** the design was returned 2026-11-09 (`PP\outputs\validation\matcher_sample_frame_2026-11-09.csv`, `PP\agent-workspace\2026-11-09-VP-B-amendment-PROPOSAL.md`). The integrator checked it against the card on 2026-12-13. It awaits the PI's design approval (decisions D1 to D7 in the proposal). No return email was sent.
 - **Spec refs:** D-009, R-016, Q-036 a.
 - **Objective:**
   - A sample frame stratified as ES §5 requires.
@@ -545,6 +548,7 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 
 ### T-031 — Present the OCDS-API checkpoint package to the PI
 - **Status:** ready (T-061 ruled, SD-003). Type: verify. Priority: critical-path (gates OCDS-API fan-out).
+- **Status note (2026-12-13):** the project log (2026-11-09) says Asenat emailed the checkpoint package. The integrator could not locate the email or a copy on 2026-12-13. Q-009a is still open.
 - **Spec refs:** D-010, A-006, Q-009a. **Decision refs:** U-5 a.
 - **Objective:**
   - Present the 2026-08-29 package, labelled as **historical: pre-R1-R8 code, no recorded version**.
@@ -599,6 +603,7 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 - **Status:** complete (review accepted by the PI, SD-003, S6 item 2). Type: verify. Return: Asenat's email of 2026-11-04; every code citation re-checked by the integrator at `cee79b2`.
 - **Objective:** Asenat reads interface v0.1 against the code and returns comments by email (DEC-010). The PI decides v1.0 (Q-016). The planned second review by the core RA lapses: the core RA is Asenat (SD-003).
 - **Follow-up (released by SD-003):** Asenat applies her eight accepted wording edits to `PP\docs\adapter-output-interface.md`, keeps it at v0.1, and logs the edit (DEC-007).
+- **Status note (2026-12-13):** Asenat applied the eight accepted edits on 2026-11-09 (her email of that date). Three further passages still used pre-SD-003 wording: Section 8 ("Both RAs need write access"), the branch model in Sections 1 and 7.1, and the opening line. The integrator updates them on 2026-12-13 on the PI's instruction in chat ("update them"). The document stays DRAFT v0.1; v1.0 remains Q-016.
 - **Self-checks:** every §4 field exists in `procurement_record.schema.json`, or is listed as a discrepancy.
 
 ### T-038 to T-040, T-042, T-043
@@ -637,7 +642,8 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
   - no secrets.
 
 ### T-047 — Record the baseline code fingerprint
-- **Status:** ready (T-061 ruled, SD-003; the repo is public, so no access is needed). Type: document.
+- **Status:** complete. Verified 2026-12-13 by the integrator. Type: document.
+- **Status note (2026-12-13):** evidence is `PP\agent-workspace\2026-11-09-code-fingerprints.md`. The integrator recomputed the fingerprint from `cee79b2` on 2026-12-13 and got the same value (`23c64b74…dc85c`). No return email was sent for this card.
 - **Objective:**
   - Compute `code_hash()` at `cee79b2` and record it with the commit.
   - Label `398167e2…` as `55fe353`.
@@ -663,7 +669,8 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 - **Self-checks:** two replays of the 101 Uruguay fixtures give identical values on the field set; no network call (test with networking disabled).
 
 ### T-052 — Port the n=100 replay into the repo (new; PF-003)
-- **Status:** pending. Type: migrate.
+- **Status:** complete. Verified 2026-12-13 by the integrator. Type: migrate.
+- **Status note (2026-12-13):** PR #196 merged 2026-11-19 as `f06e626`; it adds `procurement/tests/test_replay_ury.py`. CI run 42674795717 is green on Ubuntu and Windows, Python 3.11 and 3.12. Integrator re-run 2026-12-13: 3 passed. The test reproduces the RS-047 staging figures: 132 rows, 71 `confirms_absence`, 61 `not_assessable`, 0 yes/unclear, 48 buyers. Limits: the matching figures (0 linked, 132 in review) are not asserted, because the master is not in the repo. The test uses 100 of the 101 fixtures; it excludes `adjudicacion-1370285.json` by name, with the reason documented in the test.
 - **Requires:** T-011.
 - **Objective:** a repo test or tool reproduces the RS-047 numbers from the 101 fixtures with the branch's own code: 132 rows, 71 `confirms_absence`, 61 `not_assessable`.
 - **Owner:** core RA (Asenat Mantovani, SD-003), on `procurement/main`.
@@ -671,7 +678,8 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 - **Self-checks:** the test imports `procurement/pipeline` (not Drive); its numbers match RS-047 or the differences are explained.
 
 ### T-053 — Record the Uruguay ARCE terms, robots and rate limits (new; PF-008)
-- **Status:** pending. Type: document.
+- **Status:** blocked (Q-023). Type: document.
+- **Status note (2026-12-13):** on 2026-11-09 `http://www.comprasestatales.gub.uy/robots.txt` returned 403 Forbidden in Asenat's browser (screenshot in `PP\uruguay-source-check\`). The block was not circumvented. PI ruling in chat, 2026-12-13: "record and close as blocked (let's keep a good list for all countries marked as such -- they move to the part-manual group)". Asenat records the 403 as a fact in the Uruguay row note. The list of blocked sources and the part-manual group: pending spec delta.
 - **Spec refs:** D-007, R-029, A-005.
 - **Requires:** T-011.
 - **Objective:** findings in the `ury_…arce…` row's `verification_note` (browser User-Agent requirement, terms, robots, rate limits), with evidence.
@@ -857,8 +865,9 @@ Ready at lock:
 | T-012 | Asenat | New, released by T-011 (SD-003) |
 | T-053 | Asenat | New, reassigned from Ainhoa (SD-003, 1a) |
 | T-052 | Asenat | New, first card of the core lane (SD-003) |
+| T-015 | Asenat | Issued 2026-12-13, released by T-052 |
 
-Released by T-011 + T-061 (SD-003): T-012, T-053, T-052 (packets written). The core series continues T-015 → T-056 (core field) → T-051; each packet is written when the previous card is verified. T-044 follows T-012. T-063 and T-064 wait on T-062. T-065 is the PI's and ready now.
+Released by T-011 + T-061 (SD-003): T-012, T-053, T-052 (packets written). Released by T-052 (2026-12-13): T-015 (packet written). The core series continues T-056 (core field) → T-051; each packet is written when the previous card is verified. T-044 follows T-012. T-063 and T-064 wait on T-062. T-065 is the PI's and ready now.
 
 ## Spec-change control
 
