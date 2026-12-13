@@ -311,7 +311,7 @@
 <header class="page">
   <div>
     <h1>G3O procurement pipeline — access → core → Uruguay run → contract rows → fan-out</h1>
-    <div class="meta">PLAN.md v5 draft (SD-004: blocked sources move to the manual group; 2026-12-13; awaiting LOCK) · columns are waves, not dates · dashed = blocked on a PI ruling or deferred · <b>click a task</b> to read it, mark it complete, or leave a note</div>
+    <div class="meta">PLAN.md v5 (SD-004: blocked sources move to the manual group; 2026-12-13) · columns are waves, not dates · dashed = blocked on a PI ruling or deferred · <b>click a task</b> to read it, mark it complete, or leave a note</div>
   </div>
   <div class="hright">
     <div class="hrow">
@@ -629,7 +629,7 @@ const TASKS = [
     depsTxt:"← T-036 (real payloads) · deferred", desc:"Deferred (SD-003): relatedLot, tenderPeriod.startDate, procurementMethodDetails and multi-release packages, once real ANAC payloads exist as fixtures." },
   { id:"T-067", lane:"simone", s:4, e:5, bar:"Blocked-source record",
     title4:"Blocked-source record", long:"Blocked-source record, guard and list", ownerShort:"Integrator", owner:"Integrator session with subagents (one-off, DEC-020)",
-    depsTxt:"in progress · → T-053, T-042", desc:"In progress (SD-004): a blocked entry on a source's config row (date, finding, evidence, optional ruling), a guard that refuses a live run of a blocked source with no override, and a generated list (sources --blocked). Uruguay ARCE carries the first record. Built by the integrator session with subagents on the PI's instruction of 2026-12-13; the PI merges the PR." },
+    depsTxt:"PR #210 open · → T-053, T-042", desc:"PR #210 open, awaits the PI's merge (SD-004): a blocked entry on a source's config row (date, finding, evidence, optional ruling), a guard that refuses a live run of a blocked source with no override, and a generated list (sources --blocked). Uruguay ARCE carries the first record. Built by the integrator session with subagents on the PI's instruction of 2026-12-13; the PI merges the PR." },
   { id:"T-065", lane:"simone", s:3, e:4, bar:"TypeSafe key + ceilings",
     title4:"TypeSafe key + ceilings", long:"TypeSafe key and spending ceilings", ownerShort:"PI", owner:"PI",
     depsTxt:"← none · → T-064", desc:"Make the TypeSafe key available through the environment and set a spending ceiling per run type, so no run spends without approval." },

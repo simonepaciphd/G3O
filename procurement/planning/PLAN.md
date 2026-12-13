@@ -1,9 +1,9 @@
 # PLAN: G3O procurement pipeline (whole pipeline, retrofit)
 
 Status: READY-WITH-BLOCKS (readiness; lock state is "Baseline lock" below)
-Spec: `procurement/planning/SPEC.md` v005 DRAFT (SD-004, 2026-12-13; awaiting the PI's LOCK). Current locked version: v004 (LOCKED 2026-11-04T10:26-08:00; SD-003; snapshot `SPEC-v004.md`). Prior lock v003 (2026-10-27T09:20-07:00; SD-002). Resources: `procurement/planning/RESOURCES.md` v001 (unchanged by SD-001-SD-004)
-Plan version: v5 DRAFT (SD-004, 2026-12-13: blocked sources move to the manual group; awaiting the PI's LOCK). v4 = SD-003, Ainhoa out, Asenat owns the full pipeline (`486c032`), with the status update of 2026-12-13 (`5df1e36`); v3 = SD-002 jev classification (`fa04e59`); v2 = SD-001 RA-agnostic ownership (`45155ae`); v1 = the 2026-10-27 baseline (`409e00b`)
-Baseline lock: 2026-10-27T08:02-07:00, Simone Paci (chat "LOCK"); SPEC v001-draft.4 + RESOURCES v001 + PLAN v1. Re-locked 2026-10-27T08:54-07:00 (SD-001, PLAN v2); re-locked 2026-10-27T09:20-07:00, Simone Paci (chat "LOCK"): SPEC v003 + RESOURCES v001 + PLAN v3 (SD-002). re-locked 2026-11-04T10:26-08:00, Simone Paci (chat "LOCK"): SPEC v004 + RESOURCES v001 + PLAN v4 (SD-003). SD-004 (SPEC v005 + RESOURCES v001 + PLAN v5): drafted 2026-12-13, not re-locked; awaiting the PI's LOCK
+Spec: `procurement/planning/SPEC.md` v005 (LOCKED 2026-12-13T12:04-05:00; SD-004). Prior lock v004 (2026-11-04T10:26-08:00; SD-003). Resources: `procurement/planning/RESOURCES.md` v001 (unchanged by SD-001-SD-004)
+Plan version: v5 (SD-004, 2026-12-13: blocked sources move to the manual group). v4 = SD-003, Ainhoa out, Asenat owns the full pipeline (`486c032`), with the status update of 2026-12-13 (`5df1e36`); v3 = SD-002 jev classification (`fa04e59`); v2 = SD-001 RA-agnostic ownership (`45155ae`); v1 = the 2026-10-27 baseline (`409e00b`)
+Baseline lock: 2026-10-27T08:02-07:00, Simone Paci (chat "LOCK"); SPEC v001-draft.4 + RESOURCES v001 + PLAN v1. Re-locked 2026-10-27T08:54-07:00 (SD-001, PLAN v2); re-locked 2026-10-27T09:20-07:00, Simone Paci (chat "LOCK"): SPEC v003 + RESOURCES v001 + PLAN v3 (SD-002). re-locked 2026-11-04T10:26-08:00, Simone Paci (chat "LOCK"): SPEC v004 + RESOURCES v001 + PLAN v4 (SD-003). re-locked 2026-12-13T12:04-05:00, Simone Paci (chat "LOCK, approve as described"): SPEC v005 + RESOURCES v001 + PLAN v5 (SD-004)
 Source draft plan / review: `procurement/planning/Plan-Draft.md` v001-draft.1; `procurement/planning/Plan-Review.md` (both kept unchanged)
 Mode: `PLAN_ONLY` (ruling 4). RAs execute from Stage 7 handoffs. Agents launch no execution lanes. One exception, limited to T-067: DEC-020 (SD-004).
 Adjudicated: 2026-10-27, researcher session `20261027-claude-v2-0307d4d58c63fd23` (claude-opus-5-5), per `planning-adjudication-protocol.md` v0.2.
@@ -47,7 +47,7 @@ The S3 plan rulings:
   - The 2026-11-04 Italy date is dropped; no date is set (Q-027).
   - The OCDS path mismatches Asenat found for ANAC are deferred to a new card, T-066, until real ANAC payloads exist (no fix is possible without them).
   - The multilingual subproject is frozen. Asenat decides the Italian query terms for this channel (R-010, N-004 amended; Q-012 resolved). T-044 moves into this plan as her card; T-043 is deferred.
-- **S7 / SD-004 (2026-12-13, after the v004 lock; draft, awaiting LOCK):** "record and close as blocked (let's keep a good list for all countries marked as such -- they move to the part-manual group)"; then, on the integrator's three questions, "1 i guess then manual group (design is technical/scientific debt atm, likely a combo of AI & human for as much as possible, with the fewest human "clicks" needed) 2 b 3 a -- we should do as much as possible here with subagents".
+- **S7 / SD-004 (2026-12-13, after the v004 lock):** "record and close as blocked (let's keep a good list for all countries marked as such -- they move to the part-manual group)"; then, on the integrator's three questions, "1 i guess then manual group (design is technical/scientific debt atm, likely a combo of AI & human for as much as possible, with the fewest human "clicks" needed) 2 b 3 a -- we should do as much as possible here with subagents".
   - Q-023 is resolved. A source whose terms forbid automation, or which blocks automated requests, is recorded as blocked on its config row. It is never circumvented (SC-11), it is not automated, and it moves to the manual group (R-036, R-045; DEC-019).
   - The list of blocked sources is generated from the config rows (3 a). It is not a separate document.
   - How manual collection works is not designed. It is open debt, attached to Q-024 with the PI's direction (a combination of AI and human work, as automated as possible, with the fewest human clicks). The direction is not a requirement.
@@ -55,6 +55,7 @@ The S3 plan rulings:
   - Uruguay ARCE is the first blocked source: robots.txt returned 403 Forbidden on 2026-11-09 in Asenat's browser. The OCDS feed itself was not tested that day.
   - Consequence, not decided here: T-035 cannot run as an automated run. Which source is the first documented run, or whether the Uruguay feed is re-tested first, is Q-040 (PI). DEC-008 is open again.
   - One-off execution exception (DEC-020): the integrator session builds the blocked-source record, guard and list with subagents (T-067). It covers that task only.
+  - Four readings were shown to the PI before the lock and not corrected: who may mark a future source blocked is not stated; how a block is lifted is not stated; offline work on committed fixtures is not a live run; a blocked source cannot become verified.
 
 **Code and instruments:**
 - Code baseline: `procurement/main` @ `cee79b2` (RQ-001 a).
@@ -163,7 +164,7 @@ Status values: `covered` (producer complete), `planned`, `blocked` (gate named).
 | R-042 | T-063 | PI gate | blocked (T-062) |
 | R-043 | T-064, T-020 (versions in manifest) | T-041 | blocked (T-062) |
 | R-044 | T-065 | PI | planned |
-| R-045 | T-067 (record, guard, generated list; Uruguay record); T-034.x step 1 | PR review, the PI merges; T-042 | planned (T-067 in progress) |
+| R-045 | T-067 (record, guard, generated list; Uruguay record); T-034.x step 1 | PR review, the PI merges; T-042 | planned (T-067: PR #210 open) |
 | R-011 | T-003; T-035 | T-041 | blocked (Q-007) |
 | R-012 | T-001, T-015, T-014 (Q-004 gate) | T-049 | planned |
 | R-013-R-015, R-017 | T-002 | T-024 | covered |
@@ -212,7 +213,7 @@ Status values: `covered` (producer complete), `planned`, `blocked` (gate named).
 
 ## Card defaults (every card inherits)
 
-- **Spec version:** `SPEC.md`, the current locked version (v004 once SD-003 is re-locked). Each handoff carries the locked version.
+- **Spec version:** `SPEC.md`, the current locked version (v005 once SD-004 is re-locked). Each handoff carries the locked version.
 - **Persona/role:**
   - RA tasks: the named RA, through the RA harness (`paci-research-lab/ra-ai-os`), with its agent under `procurement/CLAUDE.md` (RC).
   - PI tasks: Simone.
@@ -313,7 +314,7 @@ Status values: `covered` (producer complete), `planned`, `blocked` (gate named).
 | T-064 | blocked | T-063, T-065, T-061 | T-014, T-018, T-035, T-025 | `pipeline/core/classify_jev.py` (wiring), deterministic-override layer, evidence pass, tests, `requirements.txt` | golden-test sign-off; spending ceiling (T-065) | — |
 | T-065 | ready | — | T-064, T-035 | none (PI: key in environment, ceilings) | PI sets ceilings (R-044) | — |
 | T-066 | deferred (SD-003) | real ANAC payloads (T-036 smoke run; Q-014) | T-036 | `pipeline/core/standardize.py` OCDS paths, fixtures, tests | Asenat's mapping of `procurementMethodDetails` | — |
-| T-067 | in progress (SD-004; integrator session with subagents, DEC-020) | — | T-053 (closing evidence), T-042 (blocked list) | `config/sources.yaml` (`blocked` field; Uruguay row), loader, CLI and guard files, tests, `sources.example.yaml` | the PI merges the PR | A-012 (part: blocked with reason) |
+| T-067 | PR #210 open, awaits the PI's merge (SD-004; integrator session with subagents, DEC-020) | — | T-053 (closing evidence), T-042 (blocked list) | `config/sources.yaml` (`blocked` field; Uruguay row), loader, CLI and guard files, tests, `sources.example.yaml` | the PI merges the PR | A-012 (part: blocked with reason) |
 
 ## Task cards
 
@@ -829,7 +830,7 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 - **Self-checks:** the Uruguay fixtures and the replay (T-052) give unchanged values; new ANAC fixtures fill the four fields.
 
 ### T-067 — Build the blocked-source record, guard and list (new; SD-004)
-- **Status:** in progress (2026-12-13), on branch `procurement/blocked-sources` (commit `f622e16`, local; 130 tests pass there). Type: build. Priority: required.
+- **Status:** built; PR #210 is open (branch `procurement/blocked-sources`, commit `f622e16`; 130 tests pass) and awaits the PI's merge. No independent review has run. Type: build. Priority: required.
 - **Spec refs:** R-045, R-029, R-036, SC-11. **Decision refs:** DEC-019, DEC-020.
 - **Objective:**
   - An optional `blocked` mapping on a `config/sources.yaml` row. `date`, `finding` and `evidence` are required; `ruling` is optional.
@@ -854,7 +855,7 @@ Only what differs from the defaults is stated. The cards of Plan-Draft v001-draf
 |---|---|---|---|---|
 | 0 | done | T-001-T-005, T-007 complete; T-006, T-008 verified; T-009 verified-pending | — | integrator records at lock |
 | 1 | re-lock (SD-001; SD-003) | PI: T-058, T-065. T-011, T-037, T-061 complete. Asenat: T-031, T-047, T-022, T-048, and the T-037 edits | One person: run as a sequence (Drive notes, a presentation, a draft edit) | PI on T-031, T-022 |
-| 2 | T-011 done (SD-003) | Asenat, one lane: core T-052 → T-015 → T-056 (core field) → T-051; country T-012, T-053 (Uruguay terms), T-044 (Italian terms), then the T-056 Italy and Uruguay rows. Integrator session with subagents: T-067 (one-off, DEC-020); T-053 closes as blocked on its record (SD-004) | One person, so sequential; core and country work never share a session; the `sources.yaml` merge goes through the integrator; T-067 also writes `sources.yaml` and the CLI, is in progress and lands first, and T-056 starts from the merged file | integrator merges by PR; the PI merges T-067 |
+| 2 | T-011 done (SD-003) | Asenat, one lane: core T-052 → T-015 → T-056 (core field) → T-051; country T-012, T-053 (Uruguay terms), T-044 (Italian terms), then the T-056 Italy and Uruguay rows. Integrator session with subagents: T-067 (one-off, DEC-020); T-053 closes as blocked on its record (SD-004) | One person, so sequential; core and country work never share a session; the `sources.yaml` merge goes through the integrator; T-067 also writes `sources.yaml` and the CLI, is in PR #210 and lands first, and T-056 starts from the merged file | integrator merges by PR; the PI merges T-067 |
 | 3 | Wave 2 merged | Core RA, sequential: T-016 → T-017 → T-019 → T-020 | Sequential lane | integrator |
 | 4 | Wave 3 + gates + T-062 | Core RA, sequential: T-063 → T-064 (once the main rewrite lands), then T-013 (if Q-001 ruled), T-018 (if Q-018 ruled). Asenat: T-035 after T-064 and the gates; held on Q-040 (SD-004) | Disjoint (Drive run folder vs core code) | PI on T-035 |
 | 5 | T-035, T-013, T-018 | Core RA: T-014. Reproducer: T-041 | Disjoint (code vs Drive reproduction folder) | T-049 |
@@ -914,7 +915,7 @@ Released by T-011 + T-061 (SD-003): T-012, T-053, T-052 (packets written). Relea
 
 ## Spec-change control
 
-- **Current spec:** `SPEC.md` v005 DRAFT (SD-004), awaiting the PI's LOCK; the current locked version is v004 (SD-003), LOCKED 2026-11-04T10:26-08:00; v003 (SD-002) LOCKED 2026-10-27T09:20-07:00; earlier v002 LOCKED 2026-10-27T08:54-07:00; prior lock v001-draft.4, 2026-10-27T08:02-07:00.
+- **Current spec:** `SPEC.md` v005 (SD-004), LOCKED 2026-12-13T12:04-05:00; v004 (SD-003) LOCKED 2026-11-04T10:26-08:00; v003 (SD-002) LOCKED 2026-10-27T09:20-07:00; earlier v002 LOCKED 2026-10-27T08:54-07:00; prior lock v001-draft.4, 2026-10-27T08:02-07:00.
 - **Delta log:** `procurement/planning/CHANGELOG.md`, created before Wave 1. The integrator session is the sole writer.
 - **Delta recipient:** Simone by email (DEC-010), forwarded to the integrator.
 - **Lane reporting contract:** card defaults. Triggers: contradiction, ambiguity, new constraint, acceptance deviation. Stop: dependent output. Continue: independent work.
@@ -986,7 +987,7 @@ Open questions with no task gated on them: Q-027 (timeline; no dates are committ
 ## Readiness-audit results
 
 - **Critical and high findings:** all 7 high findings resolved (PF-001-PF-004, PF-006-PF-008).
-- **Substantive decisions:** answered (U-1-U-8; SD-001-SD-003). The two parts left open are blocked tasks: the Q-039 multi-language counting and T-060 fan-out. SD-004 (draft) adds one open decision, Q-040 (the first documented run), which holds T-035.
+- **Substantive decisions:** answered (U-1-U-8; SD-001-SD-004). The two parts left open are blocked tasks: the Q-039 multi-language counting and T-060 fan-out. SD-004 adds one open decision, Q-040 (the first documented run), which holds T-035.
 - **Must-have spec IDs:** each has a producer and a verifier. G-006 has no producer, blocked on Q-019.
 - **DAG:** acyclic. Inputs resolve to RS IDs, predecessor outputs, or USER-SUPPLIED/EXTERNAL.
 - **Write claims:** disjoint within each wave. The core RA's lane is sequential, and the `sources.yaml` rows merge through the integrator.
@@ -997,7 +998,7 @@ Open questions with no task gated on them: Q-027 (timeline; no dates are committ
 - **Researcher gates:** carried in the cards, the task graph and the manifest.
 - **Delta reporting:** every lane reports by email. The sole delta-log writer is named. `Spec-Reconciliation.md` is required (T-055).
 - **Execution authorization:** `PLAN_ONLY` matches ruling 4. One exception: T-067 (DEC-020, SD-004).
-- **Plan-Visual.html:** rendered from `_assets/planning-dashboard/`; the sync badge reads "✓ plan checks pass" (SD-004 draft: 63 tasks, 67 edges, 0 issues, checked 2026-12-13 by running the page's own edge rule on the embedded data in node; not a browser check. The v4 page: 62 tasks, 65 edges, headless Chrome DOM check, 2026-11-04, SD-003; the v3 page measured 61 tasks, 63 edges, so the earlier "57 tasks, 48 edges" note was stale). Columns are waves, not dates (Q-027).
+- **Plan-Visual.html:** rendered from `_assets/planning-dashboard/`; the sync badge reads "✓ plan checks pass" (SD-004: 63 tasks, 67 edges, 0 issues, checked 2026-12-13 by running the page's own edge rule on the embedded data in node; not a browser check. The v4 page: 62 tasks, 65 edges, headless Chrome DOM check, 2026-11-04, SD-003; the v3 page measured 61 tasks, 63 edges, so the earlier "57 tasks, 48 edges" note was stale). Columns are waves, not dates (Q-027).
 
 ## User authorization to execute
 
