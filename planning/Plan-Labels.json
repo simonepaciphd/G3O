@@ -6,9 +6,9 @@
   },
   "date": "2026-12-14",
   "sources": {
-    "SPEC.md": "bcdb7e924b4529f0508fdee4675463a8cbd59269bc345dff94f4a2b9be70fb1f",
+    "SPEC.md": "4769e2c4f154b93f409ec248d4eb8f5504f873ea657fb50f3c749b53e806a22b",
     "RESOURCES.md": "006c755dea855ddb0309c2b70c9ae4739b55055b8324da3391023bbe2817e9e9",
-    "PLAN.md": "0a8801ffc82e8d70e1dbd8f2b490f84f0501f3095dc94bb6cd8e1439cab5f756"
+    "PLAN.md": "880517aec618cc69a3f66267e3c079d06b4d9f934f75ceef2234b807d0c81349"
   },
   "labels": {
     "T-001": {

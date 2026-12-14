@@ -319,7 +319,7 @@ Reading rule (RC-D-047): in the producer and verifier columns below, and in the 
 | T-066 | eng-a | W16 | complete | none | none | T-071 | RS-016 | none | `g3o/scrape/unlocker.py`, `tests/test_unlocker.py`, the mock hunk of `tests/test_spend_all_apis.py` | push of the branch | none |
 | T-071 | eng-a | W17 | complete | T-061, T-066 | T-031, T-060 | T-062, T-070, T-075 | none | none | droplet checkout; deploy folder† | PI approves merge and deploy; SSH authorisation; external gate — wave 5 published | none |
 | T-075 | eng-a | W18 | verified | T-044, T-071 | none | T-076 | RS-026, RS-030 | none | wave-6 frame, run dir and archive; re-pinned wave scripts† | PI approves the cost estimate (own 20-institution smoke projected to 92k, inside the $3,500 envelope; wave-5 resume spend recorded first) and runs the paid command via `! <command>` (red line 4); SSH authorisation; Serper balance; T-097 confirms an open wave window | none |
-| T-076 | eng-a | W19 | pending | T-075 | none | T-070 | RS-026, RS-030 | none | wave-7 frame, run dir and archive† | as T-075; the T-072 per-92k figure gates T-076 if T-072 has run, else T-075 actuals; stop at the $3,500 envelope | none |
+| T-076 | eng-a | W19 | pending | T-075 | none | T-070 | RS-026, RS-030 | none | wave-7 frame, run dir and archive† | as T-075; the T-072 per-92k figure gates T-076 if T-072 has run, else T-075 actuals; stop at the $4,250 envelope (RC-D-054) | none |
 | T-070 | eng-a | W20 | blocked | T-071, T-076 | none | T-072 | RS-026, RS-030 | none | freeze folder† | PI confirms the freeze date | none |
 | T-072 | eng-a | W21 | blocked | T-001, T-031, T-043, T-070 | none | T-073 | none | none | smoke run dir; smoke folder† | paid run — the agent prepares the exact command and cost estimate and Simone runs it via `! <command>` (red line 4, 2026-10-28); SSH authorisation; PI reviews the smoke report | none |
 | T-073 | eng-a | W22 | blocked | T-072 | none | T-074 | none | none | back-fill run dir | paid run — the agent prepares the exact command and a cost estimate from the T-072 projection, and Simone runs it via `! <command>` (red line 4); SSH authorisation | none |
@@ -357,7 +357,7 @@ Approved milestone expansion: T-050A (satisfied artifact) -> T-012 -> T-027 -> T
 | W16 | after W15 | verified: T-052, T-054 | eng-c: T-055, eng-a: T-066 | disjoint claims (one writer per path) | T-055: PI authorises the live DB write (snapshot + apply) and the production deploy; Neon branch creation, snapshots and writes each need a named PI gate; Neon branches and snapshots are free (Simone, 2026-10-28), so the agent runs these commands itself once the PI gate has passed; T-066: push of the branch |
 | W17 | after W16 | verified: T-061, T-066 (T-031, T-060 post-hoc; T-055 not an input; T-044 before the T-075 smoke) | eng-a: T-071 | disjoint claims (one writer per path) | T-071: PI approves merge and deploy; SSH authorisation; external gate — wave 5 published |
 | W18 | after W17 | verified: T-071; T-044 report filed (Q209 a; RC-D-047) | eng-a: T-075, integrator: T-062 | disjoint claims (one writer per path) | T-075: PI approves the cost estimate and runs the paid command via `! <command>`; SSH authorisation; wave window open (T-097); T-062: PI approves delta text; sending is external |
-| W19 | after W18 | verified: T-075 | eng-a: T-076 | disjoint claims (one writer per path) | T-076: PI approves the cost estimate and runs the paid command via `! <command>`; SSH authorisation; stop at the $3,500 envelope |
+| W19 | after W18 | verified: T-075 | eng-a: T-076 | disjoint claims (one writer per path) | T-076: PI approves the cost estimate and runs the paid command via `! <command>`; SSH authorisation; stop at the $4,250 envelope (RC-D-054) |
 | W20 | after W19 | verified: T-071, T-076 | eng-a: T-070 | disjoint claims (one writer per path) | T-070: PI confirms the freeze date |
 | W21 | after W20 | verified: T-001, T-031, T-043, T-070 | eng-a: T-072 | disjoint claims (one writer per path) | T-072: paid run — the agent prepares the exact command and cost estimate and Simone runs it via `! <command>` (red line 4, 2026-10-28); SSH authorisation; PI reviews the smoke report |
 | W22 | after W21 | verified: T-072 | eng-a: T-073 | disjoint claims (one writer per path) | T-073: paid run — the agent prepares the exact command and a cost estimate from the T-072 projection, and Simone runs it via `! <command>` (red line 4); SSH authorisation |
@@ -4023,6 +4023,7 @@ none
 ### T-076 — Run first-sweep wave 7 under v2.7
 
 Status: pending
+Progress (2026-12-14, integrator; RC-D-054; RULINGS-1214 s88 to s92): the envelope is $4,250; wave 7 runs in full on the RC-D-053 instrument `37dd32ee…f96a` with the runtime file `v27-runtime-wave6b-rem.json` (9804cb6c…ca63); a NUL-text `jev_request_failed` is recorded, not a stop. Prepared 2026-12-14 (free; `prep-wave7.sh 7 remainder`): main 92,002 (frame sha b83f388a…e339), smoke 20, seed 202610177, pool 92,022, Stages 1–4 preflight $612.65. Smoke `r20261214T171003Z-61c8` (the PI's line) `run_completed` 2026-12-14T17:14:42Z: 0 `jev_request_failed`, 0 transient holds, 0 `oversize_page`, 1 per-page hold, recorded spend $0.15 (recomputed $0.22–0.24). The main waits on the cost gate and on disk room on the droplet (36 GB free against the 30 GB stop).
 Progress (2026-12-14, integrator; RULINGS-1214 s86, s88): T-075 is verified with its spend recorded, so the input block is lifted; the PI ruled that wave 7 runs in full and approved spend above the $3,500 envelope (no figure stated yet: the delta that changes R-070 and the cost gate's remaining figure wait for it). Preparation is free work; the smoke, the main run and any DB write stay the PI's own gated lines.
 Progress (2026-12-11, integrator; RC-D-053): wave 7 runs on the RC-D-053 instrument `37dd32ee…f96a`, after the wave 6b remainder run is verified.
 RC-D-025 (approved 2026-11-10; text `planning/deltas/RC-D-025.md`): new card.
@@ -4034,7 +4035,7 @@ Spec refs: R-055, R-056, R-070; RC-D-001 C; RC-D-025 A3, A4, B1
 Decision refs: RC-D-025
 
 #### Objective
-Wave 7 runs after wave 6, before T-070/T-072. Cost gate: the T-072 per-92k figure if T-072 has run, otherwise T-075 actuals, against the remaining $3,500 envelope; stop when reached (A4, B1 a). If the T-075 projection exceeds the remaining envelope, wave 7 is shrunk or deferred (RC-D-038 144 a). Results stay in run directories and archives; no DB ingest until T-055 lands (138 a, Q153 a).
+Wave 7 runs after wave 6, before T-070/T-072. Cost gate: the T-072 per-92k figure if T-072 has run, otherwise T-075 actuals, against the remaining envelope ($4,250 from RC-D-054; $3,500 before); stop when reached (A4, B1 a). If the T-075 projection exceeds the remaining envelope, wave 7 is shrunk or deferred (RC-D-038 144 a). Results stay in run directories and archives; no DB ingest until T-055 lands (138 a, Q153 a).
 
 #### Inputs
 | Input | Location/producer | Required state/version | Missing-input behavior |
