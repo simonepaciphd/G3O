@@ -1,0 +1,32 @@
+{
+ "format": "g3o-approved-delta-application-v1",
+ "delta": "RC-D-054",
+ "approval": "Simone Paci, 2026-12-14 chat: \"1 approved, 2 ok 3 ok\", item 1, approving the RC-D-054 text as drafted (RULINGS-1214 s92); rulings 2026-12-14 chat: \"1 ok close t-075, 2 ok build it, 3 fine in parallel; I approve the extra spend; option B\" (s85-s88); \"questions from before: 1 confirm reusing id 2 approved 3 yes apply same rule\" (s89-s91)",
+ "lock": "Simone Paci, 2026-12-15 chat: \"i accept your opinions on #1, relock spec and push, reattempt synch -- update on status?\" (RULINGS-1214.md s97: re-lock SPEC v001.37 and push the governance branch). Lock applied 2026-12-15T06:13:41.597451+00:00. SPEC v001.37 LOCKED with PLAN and RESOURCES; this record is the current lock record.",
+ "recorded_by": "integrator session 20261214-claude-v2-8bebfa88e89e1e4b (Claude Code, claude-fable-5-2), sole governance writer (DEC-012 a)",
+ "locked_by": "integrator session 20261214-claude-v2-8bebfa88e89e1e4b (Claude Code, claude-fable-5-2), sole governance writer (DEC-012 a)",
+ "recorded_at": "2026-12-15",
+ "locked_at": "2026-12-15T06:13:41.597451+00:00",
+ "baseline": "RC-BL-001 retained",
+ "SPEC_version": "v001.37 (LOCKED 2026-12-15)",
+ "RESOURCES_version": "unchanged by RC-D-054",
+ "preimages": "none kept: the prior locked state is commit 23a9802 of this branch; the delta was applied in 00b012a (PLAN status changes for T-075 and T-076 in 294c3ad)",
+ "prior_lock": "Delta-Lock-RC-D-053-2026-12-11.json, kept in place (not moved to archive/records/): RC-D-054 changes no instrument, package, codebook, prompt, schema or runtime-file value, and that record remains the record of those values (instrument id 37dd32eedc565b8d5cf85862cb3bf8bf76a849dd7692858e4db6d45dd7b8f96a, code 27795eb79059c5e02e80cb060e71c2f1244c8b02, runtime file sha256 9804cb6cea4ecdc74fe6203398f09a35fb0c348b4288f8d11eacbbcf8c5cca63). This departs from the earlier practice of moving the superseded record; integrator's choice, procedural, to keep existing pointers valid.",
+ "artifacts_hash_basis": "sha256 of the staged git blobs (LF)",
+ "artifacts": {
+  "SPEC.md": "2d3eacf262347cac5fed9cf2857de4d98a3171e54498cf3430eb7d670d0b0772",
+  "PLAN.md": "880517aec618cc69a3f66267e3c079d06b4d9f934f75ceef2234b807d0c81349",
+  "RESOURCES.md": "006c755dea855ddb0309c2b70c9ae4739b55055b8324da3391023bbe2817e9e9",
+  "CHANGELOG.md": "e8c88df2fb4022acd863e7e574df1a7d3e491f60cb006cd1b4457b62cb61ba66",
+  "Plan-Labels.json": "e7ae2c2d4799d55dd6982f136f051f932c071ce86a794f21f44d10a38af3119e",
+  "page/Plan-Visual.html": "aeb085b2ae6d3b2131c4ebe019629e7a3c1c02d0869e401bdc78f66e5a06e390",
+  "deltas/RC-D-054.md": "1af73c8addc5f069affebf7d7575c2fad3c0097fb58304a44ca9cab129c1b0c5"
+ },
+ "checks": {
+  "plan_viewer": "--check: ok, 0 errors, 10 existing untyped warnings; labels sources (SPEC hash) and date refreshed, no label added; page rebuilt at the lock (--built 2026-12-15)",
+  "size_bytes_SPEC_RESOURCES_PLAN": 609877,
+  "id_diff": "against 23a9802 (regex over R-/C-/N-/Q-/T-/D-/DEC-/RS-/CX-/DP- three-digit IDs in SPEC, PLAN, RESOURCES): no stable ID removed or added (the only new token is the delta's own number RC-D-054). Line counts against 23a9802: SPEC +14 -4, PLAN +9 -6, RESOURCES unchanged",
+  "content": "envelope for the first-sweep waves $4,250 in place of $3,500 (R-070); wave 7 run in full on the instrument of the RC-D-053 record by reusing runtime file v27-runtime-wave6b-rem.json; the text of deltas/RC-D-054.md is the authority, this line a pointer",
+  "not_checked": "the wave 7 smoke spend (run r20261214T171003Z-61c8, recorded $0.15) is not yet entered on a PLAN progress line; no code, test or droplet value was re-read for this lock"
+ }
+}
