@@ -11,9 +11,9 @@ institutions in a run and produces three CSVs at ``runs/<run_id>/final/``:
 - ``g3o_institution_summary_v{N}.csv`` — one row per institution; columns in
   ``SUMMARY_COLUMNS`` order.
 
-Post-persist referential integrity validation runs automatically after CSV write
-(via ``g3o.persist.integrity.validate_run_csvs``) to catch disk-level corruption
-and cross-file FK violations.
+Referential integrity validation runs automatically on the written files, before
+they take their output names (``g3o.persist.integrity.validate_csv_files``), to
+catch disk-level corruption and cross-file FK violations.
 
 A Postgres-backed adapter is post-Push-#2; CSV is the Stage 7 deliverable.
 """
@@ -33,6 +33,7 @@ from g3o.persist.writer import (
     build_activity_rows,
     build_source_rows,
     build_summary_row,
+    iter_consolidated_outputs,
     load_consolidated_outputs,
     write_run_csvs,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "build_activity_rows",
     "build_source_rows",
     "build_summary_row",
+    "iter_consolidated_outputs",
     "load_consolidated_outputs",
     "validate_run_csvs",
     "write_run_csvs",

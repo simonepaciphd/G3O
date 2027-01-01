@@ -591,7 +591,7 @@ def test_write_csv_strips_nul_bytes(tmp_path: Path, caplog) -> None:
     """
     import logging
 
-    from g3o.persist.writer import _write_csv
+    from g3o.persist.writer import _StagedCsv
 
     path = tmp_path / "out.csv"
     rows = [
@@ -599,7 +599,9 @@ def test_write_csv_strips_nul_bytes(tmp_path: Path, caplog) -> None:
         {"a": "nul\x00here", "b": "two\x00nul\x00s"},
     ]
     with caplog.at_level(logging.WARNING):
-        n = _write_csv(path, ["a", "b"], rows)
+        table = _StagedCsv(path, ["a", "b"], staged=path)
+        table.add(rows)
+        n = table.finish()
 
     assert n == 2
     raw = path.read_bytes()

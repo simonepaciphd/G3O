@@ -105,6 +105,8 @@ convention.
 from __future__ import annotations
 
 import json
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -115,7 +117,7 @@ from g3o.common.paths import institution_dir, institution_uid_map, require_layou
 from g3o.common.response_v27 import ConsolidatedInstitutionResponseV27
 from g3o.common.run_state import is_done, state_dir
 from g3o.common.timing import read_timing
-from g3o.persist.writer import load_consolidated_outputs
+from g3o.persist.writer import iter_consolidated_outputs
 
 # Attrition reasons that represent a genuine technical failure, as opposed to
 # expected/normal filtering (robots_disallowed, empty_page_dropped,
@@ -359,8 +361,35 @@ def _pages_scraped(inst_dir: Path) -> int:
     return len(glob_artifacts(inst_dir / "scrape"))
 
 
+def _failure_rows(run_dir: Path) -> dict[str, list[dict[str, Any]]]:
+    """The ledger's failure rows by institution, with only the keys the report reads.
+
+    The one thing the report keeps of the ledger for the whole run: its rows are not
+    grouped by institution.
+    """
+    out: dict[str, list[dict[str, Any]]] = {}
+    for rec in _attrition.iter_records(run_dir):
+        if rec.get("reason") in _FAILURE_REASONS:
+            row = {k: rec[k] for k in ("stage", "reason", "detail") if k in rec}
+            for k in ("stage", "reason"):
+                if type(row.get(k)) is str:
+                    row[k] = sys.intern(row[k])
+            out.setdefault(rec.get("institution_id", ""), []).append(row)
+    return out
+
+
 def compute_institution_report(run_dir: str | Path) -> list[dict[str, Any]]:
     """Compute one final-outcome record per institution in the run's sample."""
+    return list(iter_institution_report(run_dir))
+
+
+def iter_institution_report(run_dir: str | Path) -> Iterator[dict[str, Any]]:
+    """:func:`compute_institution_report`, one record at a time.
+
+    Two passes. The first loads every institution's Stage 6 output, one at a time,
+    so a run-level refusal is raised before any record is yielded; it keeps only the
+    verdicts and the ids of the institutions that did not load.
+    """
     run_dir = Path(run_dir)
     require_layout(run_dir)
     manifest = _load_manifest(run_dir)
@@ -373,11 +402,7 @@ def compute_institution_report(run_dir: str | Path) -> list[dict[str, Any]]:
     # the one stamped surface with no structural guard behind it.
     uid_by_inst = institution_uid_map(run_dir)
 
-    ledger = _attrition.read_records(run_dir)
-    failures_by_inst: dict[str, list[dict[str, Any]]] = {}
-    for rec in ledger:
-        if rec.get("reason") in _FAILURE_REASONS:
-            failures_by_inst.setdefault(rec.get("institution_id", ""), []).append(rec)
+    failures_by_inst = _failure_rows(run_dir)
 
     # Ruling 48.2 a: a v2.7 6_validate.json without its 6_storage.json is
     # collected here (nothing recorded) and decided for that institution alone;
@@ -389,25 +414,24 @@ def compute_institution_report(run_dir: str | Path) -> list[dict[str, Any]]:
     # 6_validate.json without storage in a 2.7 run, is likewise collected (nothing recorded; the report is
     # read-only) and fails that institution alone. Stage 7 still refuses it.
     unreadable_storage: list[tuple[str, str]] = []
-    loaded, validate_parse_failures = load_consolidated_outputs(
-        run_dir, missing_storage=missing_storage, unreadable_storage=unreadable_storage
-    )
-    validate_parse_failures = set(validate_parse_failures)
-    missing_storage_ids = set(missing_storage)
-    unreadable_storage_reasons: dict[str, str] = dict(unreadable_storage)
+    parse_failures: list[str] = []
     # Ruling 48.1 b: a v2.7 6_validate.json carries no verdict; it is the
     # storage summary row's core.has_genai_activity. Only the verdicts are kept.
     v27_verdicts: dict[str, str] = {
         li.institution_id: li.storage.data["summary"]["values"]["core.has_genai_activity"]
-        for li in loaded
+        for li in iter_consolidated_outputs(
+            run_dir, failures=parse_failures, missing_storage=missing_storage,
+            unreadable_storage=unreadable_storage,
+        )
         if isinstance(li.response, ConsolidatedInstitutionResponseV27) and li.storage is not None
     }
-    del loaded
+    validate_parse_failures = set(parse_failures)
+    missing_storage_ids = set(missing_storage)
+    unreadable_storage_reasons: dict[str, str] = dict(unreadable_storage)
 
     v27_run = _is_v27_run(manifest)
     stage_completion = _stage_completion(run_dir, v27=v27_run)
 
-    records: list[dict[str, Any]] = []
     for inst_id in institution_ids:
         inst_dir = institution_dir(run_dir, inst_id)
         stage_reached = _stage_reached(inst_dir)
@@ -625,27 +649,24 @@ def compute_institution_report(run_dir: str | Path) -> list[dict[str, Any]]:
                 "institution_uid, so its report row cannot be stamped"
             )
 
-        records.append(
-            {
-                "institution_uid": institution_uid,
-                "institution_id": inst_id,
-                "final_status": final_status,
-                "stage_reached": stage_reached,
-                "stopped_after_stage": stopped_after_stage,
-                "reason": reason,
-                "error": error,
-                "urls_discovered": urls_discovered,
-                "urls_kept": urls_kept,
-                "pages_scraped": pages_scraped,
-                "extracted_row_count": extracted_row_count,
-                "consolidated_row_count": consolidated_row_count,
-                "validation_status": validation_status,
-                "start_timestamp": start_timestamp,
-                "end_timestamp": end_timestamp,
-                "total_runtime_seconds": timing.get("total_duration_seconds"),
-            }
-        )
-    return records
+        yield {
+            "institution_uid": institution_uid,
+            "institution_id": inst_id,
+            "final_status": final_status,
+            "stage_reached": stage_reached,
+            "stopped_after_stage": stopped_after_stage,
+            "reason": reason,
+            "error": error,
+            "urls_discovered": urls_discovered,
+            "urls_kept": urls_kept,
+            "pages_scraped": pages_scraped,
+            "extracted_row_count": extracted_row_count,
+            "consolidated_row_count": consolidated_row_count,
+            "validation_status": validation_status,
+            "start_timestamp": start_timestamp,
+            "end_timestamp": end_timestamp,
+            "total_runtime_seconds": timing.get("total_duration_seconds"),
+        }
 
 
-__all__ = ["compute_institution_report"]
+__all__ = ["compute_institution_report", "iter_institution_report"]

@@ -118,6 +118,7 @@ class HarvestResult:
             "rows_sharing_domain",
             "confidence_counts",
             "records_without_uid",
+            "backfill_runs_skipped",
         ):
             if key in self.stats:
                 out[key] = self.stats[key]
@@ -153,6 +154,10 @@ def harvest_official_sites(
 
         rows, stats = build_overlay(run_dirs, precedence=precedence)
         result.stats = stats
+        result.runs_scanned = len(stats["runs"])  # back-fill folders are skipped, and counted in stats
+        if not stats["runs"]:
+            result.error = f"no completed run directories under {runs_dir} (back-fill folders do not count)"
+            return result
         result.overlay_rows = len(rows)
         result.sha256 = write_overlay(rows, overlay_path)
         result.changed = result.sha256 != result.previous_sha256

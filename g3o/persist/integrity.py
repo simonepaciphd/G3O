@@ -14,6 +14,11 @@ Four constraint classes:
   gaplessness
 
 Phase 1 of the foreign-key-integrity plan.
+
+Memory: each CSV is read once, row by row. Only the key columns are kept
+(:class:`_KeyRows`), about 20 bytes a row plus one copy of each distinct string;
+the long text and JSON cells are never held. The constraints need the whole run
+(a source may name an activity, or repeat a row id, from anywhere), but only its keys.
 """
 
 from __future__ import annotations
@@ -21,8 +26,11 @@ from __future__ import annotations
 import csv
 import json
 import logging
+from array import array
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import chain, pairwise
 from pathlib import Path
 
 from g3o.common.paths import iter_institution_dirs
@@ -111,34 +119,62 @@ class IntegrityError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _load_csv(path: Path, required_columns: list[str]) -> list[dict[str, str]]:
-    """Load CSV as list of dicts. Raises if file doesn't exist."""
+_ACTIVITY_KEYS = ("run_id", "institution_id", "activity_id")
+_SOURCE_KEYS = ("run_id", "institution_id", "activity_id", "source_id")
+_SUMMARY_KEYS = ("run_id", "institution_id", "n_activities", "n_sources")
+
+#: The csv module refuses a cell over 131,072 characters by default. One activity's
+#: ``item_support_json`` can be longer, and this module's own writer wrote it.
+_MAX_CELL_CHARS = 2**31 - 1
+
+
+def _iter_csv(path: Path, required_columns: list[str]) -> Iterator[dict[str, str]]:
+    """The CSV's rows, one at a time. Raises if the file or a required column is missing."""
     if not path.exists():
         raise FileNotFoundError(f"CSV not found: {path}")
-    with path.open(encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
-        missing = set(required_columns) - set(reader.fieldnames or [])
-        if missing:
-            raise ValueError(f"{path.name} CSV missing required columns: {sorted(missing)}")
-        return list(reader)
+    previous = csv.field_size_limit(_MAX_CELL_CHARS)  # process-wide, so put back below
+    try:
+        with path.open(encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            missing = set(required_columns) - set(reader.fieldnames or [])
+            if missing:
+                raise ValueError(f"{path.name} CSV missing required columns: {sorted(missing)}")
+            yield from reader
+    finally:
+        csv.field_size_limit(previous)
 
 
-def _load_activities_csv(run_dir: Path, version: int = 1) -> list[dict[str, str]]:
-    """Load g3o_activities_v{N}.csv."""
-    path = run_dir / "final" / f"g3o_activities_v{version}.csv"
-    return _load_csv(path, list(ACTIVITY_COLUMNS_V25))
+class _KeyRows:
+    """The key columns of one CSV, in file order; iterating builds one small dict per row.
 
+    Each cell is a 4-byte index into ``pool``, which holds every distinct string
+    once. ``global_row_id`` is distinct on every row, so only its hash is kept
+    (:attr:`row_id_hashes`); :meth:`row_ids` reads the strings again when needed.
+    """
 
-def _load_sources_csv(run_dir: Path, version: int = 1) -> list[dict[str, str]]:
-    """Load g3o_activity_sources_v{N}.csv."""
-    path = run_dir / "final" / f"g3o_activity_sources_v{version}.csv"
-    return _load_csv(path, list(ACTIVITY_SOURCE_COLUMNS_V25))
+    def __init__(self, path: Path, required_columns: list[str], keys: tuple[str, ...], *,
+                 pool: dict[str, int], row_ids: bool = True) -> None:
+        self._path, self._required, self._keys = path, required_columns, keys
+        self._cells = [array("I") for _ in keys]
+        self.row_id_hashes = array("q")
+        for row in _iter_csv(path, required_columns):
+            for cells, key in zip(self._cells, keys, strict=True):
+                cells.append(pool.setdefault(row[key], len(pool)))
+            if row_ids:
+                self.row_id_hashes.append(hash(row["global_row_id"]))
+        self._strings: list[str] = list(pool)
 
+    def __len__(self) -> int:
+        return len(self._cells[0])
 
-def _load_summary_csv(run_dir: Path, version: int = 1) -> list[dict[str, str]]:
-    """Load g3o_institution_summary_v{N}.csv."""
-    path = run_dir / "final" / f"g3o_institution_summary_v{version}.csv"
-    return _load_csv(path, list(SUMMARY_COLUMNS_V25))
+    def __iter__(self) -> Iterator[dict[str, str]]:
+        strings = self._strings
+        for codes in zip(*self._cells, strict=True):
+            yield {key: strings[code] for key, code in zip(self._keys, codes, strict=True)}
+
+    def row_ids(self) -> Iterator[str]:
+        for row in _iter_csv(self._path, self._required):
+            yield row["global_row_id"]
 
 
 # ---------------------------------------------------------------------------
@@ -147,8 +183,8 @@ def _load_summary_csv(run_dir: Path, version: int = 1) -> list[dict[str, str]]:
 
 
 def _validate_source_activity_link(
-    activities: list[dict[str, str]],
-    sources: list[dict[str, str]],
+    activities: _KeyRows,
+    sources: _KeyRows,
 ) -> list[FKViolation]:
     """Constraint 1: Every source.activity_id must be _NA_ or match an activity.
 
@@ -189,8 +225,8 @@ def _validate_source_activity_link(
 
 
 def _validate_activity_source_coverage(
-    activities: list[dict[str, str]],
-    sources: list[dict[str, str]],
+    activities: _KeyRows,
+    sources: _KeyRows,
 ) -> list[FKViolation]:
     """Constraint 2: Every activity must have at least one supporting source.
 
@@ -227,9 +263,9 @@ def _validate_activity_source_coverage(
 
 
 def _validate_institution_consistency(
-    activities: list[dict[str, str]],
-    sources: list[dict[str, str]],
-    summary: list[dict[str, str]],
+    activities: _KeyRows,
+    sources: _KeyRows,
+    summary: _KeyRows,
 ) -> list[FKViolation]:
     """Constraint 3: Every institution_id in activities/sources must have a summary row.
 
@@ -264,9 +300,9 @@ def _validate_institution_consistency(
 
 
 def _validate_summary_counts(
-    activities: list[dict[str, str]],
-    sources: list[dict[str, str]],
-    summary: list[dict[str, str]],
+    activities: _KeyRows,
+    sources: _KeyRows,
+    summary: _KeyRows,
 ) -> list[FKViolation]:
     """Constraint 4: Summary n_activities and n_sources must match actual row counts.
 
@@ -326,9 +362,9 @@ def _validate_summary_counts(
 
 
 def _validate_run_id_consistency(
-    activities: list[dict[str, str]],
-    sources: list[dict[str, str]],
-    summary: list[dict[str, str]],
+    activities: _KeyRows,
+    sources: _KeyRows,
+    summary: _KeyRows,
 ) -> list[FKViolation]:
     """Constraint 5: All records in a run must share the same run_id.
 
@@ -365,21 +401,20 @@ def _validate_run_id_consistency(
 
 
 def _validate_global_row_id_uniqueness(
-    activities: list[dict[str, str]],
-    sources: list[dict[str, str]],
+    activities: _KeyRows,
+    sources: _KeyRows,
 ) -> list[str]:
     """Warning: global_row_id should be unique across activity and source records."""
     warnings: list[str] = []
 
-    # Only check activities and sources - summary rows don't have global_row_id
-    all_ids: list[str] = []
-    for act in activities:
-        all_ids.append(act["global_row_id"])
-    for src in sources:
-        all_ids.append(src["global_row_id"])
-
-    # Use Counter for O(n) duplicate detection
-    counts = Counter(all_ids)
+    # Only check activities and sources - summary rows don't have global_row_id.
+    # Equal ids have equal hashes, so an id whose hash occurs once is unique; the
+    # ids behind a repeated hash are read again and compared as strings.
+    hashes = sorted(chain(activities.row_id_hashes, sources.row_id_hashes))
+    repeated = {a for a, b in pairwise(hashes) if a == b}
+    if not repeated:
+        return warnings
+    counts = Counter(gid for gid in chain(activities.row_ids(), sources.row_ids()) if hash(gid) in repeated)
     unique_dupes = sorted(gid for gid, count in counts.items() if count > 1)
 
     if unique_dupes:
@@ -392,7 +427,7 @@ def _validate_global_row_id_uniqueness(
 
 
 def _validate_activity_sequence(
-    activities: list[dict[str, str]],
+    activities: _KeyRows,
 ) -> list[str]:
     """Warning: activity_id values should follow gapless sequence A1, A2, ... per institution."""
     warnings: list[str] = []
@@ -418,7 +453,7 @@ def _validate_activity_sequence(
 
 
 def _validate_source_sequence(
-    sources: list[dict[str, str]],
+    sources: _KeyRows,
 ) -> list[str]:
     """Warning: source_id values should follow gapless sequence S1, S2, ... per institution."""
     warnings: list[str] = []
@@ -504,7 +539,7 @@ def _validate_institution_metadata(
 
 
 def _validate_institution_id_uniqueness(
-    summary: list[dict[str, str]],
+    summary: _KeyRows,
 ) -> list[FKViolation]:
     """Validate no duplicate institution_id across the run."""
     violations: list[FKViolation] = []
@@ -555,11 +590,33 @@ def validate_run_csvs(
         FileNotFoundError: if any of the three expected CSVs is missing.
     """
     run_dir = Path(run_dir)
+    final_dir = run_dir / "final"
+    return validate_csv_files(
+        run_dir,
+        activities_path=final_dir / f"g3o_activities_v{version}.csv",
+        sources_path=final_dir / f"g3o_activity_sources_v{version}.csv",
+        summary_path=final_dir / f"g3o_institution_summary_v{version}.csv",
+        check_metadata=check_metadata,
+    )
 
-    # Load CSVs (raises FileNotFoundError if any CSV is missing)
-    activities = _load_activities_csv(run_dir, version)
-    sources = _load_sources_csv(run_dir, version)
-    summary = _load_summary_csv(run_dir, version)
+
+def validate_csv_files(
+    run_dir: Path,
+    *,
+    activities_path: Path,
+    sources_path: Path,
+    summary_path: Path,
+    check_metadata: bool,
+) -> IntegrityReport:
+    """:func:`validate_run_csvs` on three named files.
+
+    Stage 7 calls it on the files it has written but not yet published.
+    """
+    # Load the CSVs' keys (raises FileNotFoundError if any CSV is missing)
+    pool: dict[str, int] = {}
+    activities = _KeyRows(activities_path, list(ACTIVITY_COLUMNS_V25), _ACTIVITY_KEYS, pool=pool)
+    sources = _KeyRows(sources_path, list(ACTIVITY_SOURCE_COLUMNS_V25), _SOURCE_KEYS, pool=pool)
+    summary = _KeyRows(summary_path, list(SUMMARY_COLUMNS_V25), _SUMMARY_KEYS, pool=pool, row_ids=False)
 
     # Warn on empty CSVs (suspicious: may indicate partial write or corruption)
     warnings: list[str] = []

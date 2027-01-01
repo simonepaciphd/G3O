@@ -30,7 +30,9 @@ message cannot defeat deduplication.
 from __future__ import annotations
 
 import json
+import sys
 import threading
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -74,6 +76,26 @@ def _dedup_key(institution_id: str, stage: str, reason: str, url: str | None) ->
     return (institution_id, stage, reason, url or "")
 
 
+def _iter_lines(path: Path) -> Iterator[str]:
+    """The ledger's non-empty lines, stripped, one at a time; nothing if the file is absent.
+
+    Splits exactly where ``read_text().splitlines()`` does, without holding the file.
+    """
+    if not path.exists():
+        return
+    with path.open(encoding="utf-8") as f:
+        for physical in f:
+            for line in physical.splitlines():
+                line = line.strip()
+                if line:
+                    yield line
+
+
+def _shared(value: Any) -> Any:
+    """One copy per distinct string: a ledger repeats its ids, stages and reasons many times."""
+    return sys.intern(value) if type(value) is str else value
+
+
 def _load_seen(run_dir: Path) -> set[tuple[str, str, str, str]]:
     key = str(run_dir)
     with _lock:
@@ -81,24 +103,19 @@ def _load_seen(run_dir: Path) -> set[tuple[str, str, str, str]]:
         if cached is not None:
             return cached
         seen: set[tuple[str, str, str, str]] = set()
-        path = ledger_path(run_dir)
-        if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                seen.add(
-                    _dedup_key(
-                        rec.get("institution_id", ""),
-                        rec.get("stage", ""),
-                        rec.get("reason", ""),
-                        rec.get("url"),
-                    )
+        for line in _iter_lines(ledger_path(run_dir)):
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            seen.add(
+                _dedup_key(
+                    _shared(rec.get("institution_id", "")),
+                    _shared(rec.get("stage", "")),
+                    _shared(rec.get("reason", "")),
+                    rec.get("url"),
                 )
+            )
         _seen[key] = seen
         return seen
 
@@ -252,6 +269,16 @@ def ensure_ledger(run_dir: Path) -> Path:
     return path
 
 
+def iter_records(run_dir: Path) -> Iterator[dict[str, Any]]:
+    """The records on disk, one at a time, in ledger order (for readers of a whole run).
+
+    Unlike :func:`read_records` this never holds the ledger in memory, and it does
+    not see records deferred by :func:`defer`: it is for reading a run from outside.
+    """
+    for line in _iter_lines(ledger_path(Path(run_dir))):
+        yield json.loads(line)
+
+
 def read_records(run_dir: Path) -> list[dict[str, Any]]:
     """Read all ledger records (test/inspection helper). Empty list if absent.
 
@@ -264,13 +291,7 @@ def read_records(run_dir: Path) -> list[dict[str, Any]]:
             ctx.before_read()
     else:
         ctx = None
-    path = ledger_path(Path(run_dir))
-    out: list[dict[str, Any]] = []
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line:
-                out.append(json.loads(line))
+    out: list[dict[str, Any]] = list(iter_records(run_dir))
     if ctx is not None:
         with _lock:
             out.extend(json.loads(line) for _key, line in ctx.held.records)
@@ -283,5 +304,5 @@ def _reset_cache() -> None:
         _seen.clear()
 
 
-__all__ = ["LEDGER_NAME", "Deferred", "defer", "ensure_ledger", "flush", "ledger_path", "read_records",
-           "reading_as", "record"]
+__all__ = ["LEDGER_NAME", "Deferred", "defer", "ensure_ledger", "flush", "iter_records", "ledger_path",
+           "read_records", "reading_as", "record"]

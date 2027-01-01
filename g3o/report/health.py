@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from g3o.common.paths import (
     require_layout,
 )
 from g3o.common.run_state import done_path, state_path
+from g3o.report.backfill_kind import is_backfill_run
 from g3o.report.filter_eligibility import compute_filter_block, record_languages
 from g3o.report.thresholds import HealthThresholds
 
@@ -90,7 +92,7 @@ def _top_reasons(
 
 
 def _attrition_counters(
-    records: list[dict[str, Any]],
+    records: Iterable[dict[str, Any]],
 ) -> dict[tuple[str, str], int]:
     c: Counter[tuple[str, str]] = Counter()
     for rec in records:
@@ -314,6 +316,25 @@ def _collect_institution(
     return d
 
 
+def _not_applicable_report(
+    run_dir: Path, manifest: dict[str, Any], language: str | None
+) -> dict[str, Any]:
+    """The report of a back-fill folder: its pages were copied, no search ran to be healthy."""
+    return {
+        "run_id": manifest.get("run_id", run_dir.name),
+        "run_dir": str(run_dir),
+        "run_date": manifest.get("run_date"),
+        "n_institutions": len(manifest.get("institutions", [])),
+        "overall_flag": "not_applicable",
+        "stages": {},
+        "language_filter": language,
+        "not_applicable": (
+            "This is a back-fill folder (run_kind 'backfill'). It re-codes pages an earlier "
+            "run found, so the search funnel does not apply."
+        ),
+    }
+
+
 def compute_health_report(
     run_dir: str | Path,
     thresholds: HealthThresholds | None = None,
@@ -348,6 +369,8 @@ def compute_health_report(
     thresholds = thresholds or HealthThresholds()
 
     manifest = _load_manifest(run_dir)
+    if is_backfill_run(manifest):
+        return _not_applicable_report(run_dir, manifest, language)
     institution_ids: list[str] = manifest.get("institutions", [])
 
     # Fallback if manifest absent: infer from the institutions/ level. Under
@@ -358,38 +381,43 @@ def compute_health_report(
 
     n_institutions = len(institution_ids)
 
-    # Attrition ledger
-    ledger = _attrition.read_records(run_dir)
-    att = _attrition_counters(ledger)
-
-    # Per-institution artifact pass
-    inst_data = [
-        _collect_institution(institution_dir(run_dir, iid), iid, language=language)
-        for iid in institution_ids
-    ]
+    # Attrition ledger, read through rather than held
+    att = _attrition_counters(_attrition.iter_records(run_dir))
+    ledger_urls = (
+        set()
+        if language is None
+        else {rec.get("url") for rec in _attrition.iter_records(run_dir)}
+    )
 
     # URLs attributed to the language filter (union over institutions). Used
     # to restrict URL-keyed attrition counts (scrape/extract) to the filtered
     # language, so per-language Stage 4/5 arithmetic never mixes pooled drops
-    # with filtered successes.
+    # with filtered successes. Only URLs the ledger names can matter.
     lang_urls: set[str] = set()
-    if language is not None:
-        for d in inst_data:
-            for url, langs in d["_url_langs"].items():
-                if language in langs:
-                    lang_urls.add(url)
+
+    # Per-institution artifact pass. Only counts stay; the URL lists, which are
+    # most of it, are dropped with each institution.
+    inst_data: list[dict[str, Any]] = []
+    for iid in institution_ids:
+        d = _collect_institution(institution_dir(run_dir, iid), iid, language=language)
+        del d["_kept_urls"]
+        for url, langs in d.pop("_url_langs").items():
+            if language is not None and language in langs and url in ledger_urls:
+                lang_urls.add(url)
+        inst_data.append(d)
+    del ledger_urls
+
+    lang_att = (
+        {}
+        if language is None
+        else _attrition_counters(
+            rec for rec in _attrition.iter_records(run_dir) if rec.get("url") in lang_urls
+        )
+    )
 
     def _att_count(stage: str, reason: str) -> int:
         """Attrition count for (stage, reason), respecting the language filter."""
-        if language is None:
-            return att.get((stage, reason), 0)
-        return sum(
-            1
-            for rec in ledger
-            if rec.get("stage") == stage
-            and rec.get("reason") == reason
-            and rec.get("url") in lang_urls
-        )
+        return (att if language is None else lang_att).get((stage, reason), 0)
 
     # ── Stage 1a ──────────────────────────────────────────────────────────────
     n_1a_with_urls = sum(1 for d in inst_data if d["n_urls_1a"] > 0)
@@ -875,6 +903,8 @@ def compute_language_breakdown(
     """
     run_dir = Path(run_dir)
     require_layout(run_dir)
+    if is_backfill_run(manifest := _load_manifest(run_dir)):
+        return _not_applicable_report(run_dir, manifest, None)
     languages = languages if languages is not None else detect_languages(run_dir)
 
     per_language: dict[str, Any] = {}
