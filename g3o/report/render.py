@@ -9,6 +9,7 @@ _ICON = {
     "warn": "[WARN]",
     "fail": "[FAIL]",
     "not_run": "[----]",
+    "not_applicable": "[n/a ]",
     # Too few ground-truth institutions to judge; deliberately not a colour,
     # so it can never be misread as "accuracy checked and fine".
     "insufficient_ground_truth": "[n/gt]",
@@ -51,6 +52,9 @@ def render_text_report(report: dict[str, Any]) -> str:
     if lang:
         w(f"  Filtered to language: {lang!r} (Stages 1a/1b/3/4/5 only — see caveats below)")
     w("=" * 70)
+    if report.get("not_applicable"):  # a back-fill folder
+        w(f"\n{report['not_applicable']}")
+        return "\n".join(lines)
     w("")
     w("Stage funnel")
     w("─" * 70)

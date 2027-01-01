@@ -20,6 +20,12 @@ Column orders are pinned in ``g3o.common.schema``:
 No LLM calls. No silent imputation; any divergence between the consolidated
 payload and the ``ConsolidatedInstitutionResponse`` schema is surfaced as a
 ``ValidationError`` from the caller's perspective.
+
+Memory: one institution at a time. :func:`write_run_csvs` loads an institution,
+writes its rows and drops it; only ids, counts and the integrity check's row keys
+stay for the whole run. The rows go to hidden files beside the outputs, which take
+the output names only once every institution has loaded and the check has passed,
+so an error or a crash never leaves a half-written or mixed set of CSVs.
 """
 
 from __future__ import annotations
@@ -27,8 +33,9 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,7 +67,7 @@ from g3o.common.schema import (
 )
 from g3o.common.storage import StorageEnvelope, legacy_row
 from g3o.extract.salvage import REASON_SALVAGED
-from g3o.persist.integrity import IntegrityError, validate_run_csvs
+from g3o.persist.integrity import IntegrityError, validate_csv_files
 
 logger = logging.getLogger(__name__)
 
@@ -139,21 +146,41 @@ def _check_storage_matches(storage: StorageEnvelope, response: AnyValidateRespon
                            institution_uid: str, is_v27: bool) -> None:
     """Refuse a ``6_storage.json`` whose content does not belong to this institution's
     ``6_validate.json`` (release, identity, row keys; v2.7 binding). Raises ValueError."""
-    if declared_release is not None and declared_release != storage.data["codebook_release"]:
+    data = storage.data  # a deep copy each time it is read
+    if declared_release is not None and declared_release != data["codebook_release"]:
         raise ValueError("manifest/envelope codebook release mismatch")
-    if storage.data["institution_uid"] != institution_uid or storage.data["institution_id"] != institution_id:
+    if data["institution_uid"] != institution_uid or data["institution_id"] != institution_id:
         raise ValueError("storage envelope is bound to another institution")
-    if set(storage.data["activities"]) != {a.activity_id for a in response.activities} or set(storage.data["sources"]) != {v.source_id for v in response.sources}:
+    if set(data["activities"]) != {a.activity_id for a in response.activities} or set(data["sources"]) != {v.source_id for v in response.sources}:
         raise ValueError("storage row identifiers differ from consolidated rows")
     if is_v27 and isinstance(response, ConsolidatedInstitutionResponseV27):
-        check_storage_binding(response, storage.data)
+        check_storage_binding(response, data)
 
 
 def load_consolidated_outputs(run_dir: Path, *, held: list[str] | None = None,
                               missing_storage: list[str] | None = None,
                               unreadable_storage: list[tuple[str, str]] | None = None,
                               ) -> tuple[list[LoadedInstitution], list[str]]:
+    """:func:`iter_consolidated_outputs` as ``(loaded, failures)``, for small runs and tests.
+
+    Holds every institution in memory; a reader of a whole run iterates instead.
+    """
+    failures: list[str] = []
+    loaded = list(iter_consolidated_outputs(run_dir, failures=failures, held=held,
+                                            missing_storage=missing_storage,
+                                            unreadable_storage=unreadable_storage))
+    return loaded, failures
+
+
+def iter_consolidated_outputs(run_dir: Path, *, failures: list[str], held: list[str] | None = None,
+                              missing_storage: list[str] | None = None,
+                              unreadable_storage: list[tuple[str, str]] | None = None,
+                              ) -> Iterator[LoadedInstitution]:
     """Walk ``institutions/<shard>/<inst>/6_validate.json``; validate each.
+
+    Yields one institution at a time and keeps none. The lists are complete, and
+    the run is known to be free of the refusals below, only once the iterator is
+    exhausted: a caller must not publish anything before that.
 
     Institution discovery goes through :func:`g3o.common.paths.iter_institution_dirs`
     (storage layout v2), which yields only institution directories in ``inst_id``
@@ -167,9 +194,9 @@ def load_consolidated_outputs(run_dir: Path, *, held: list[str] | None = None,
     stamp is quarantined row by row at ingest, which is the failure this whole
     change exists to remove.
 
-    Returns:
-        (loaded, failures) where ``loaded`` is a list of ``LoadedInstitution``
-        and ``failures`` is a list of institution_ids whose payload failed to
+    Yields:
+        Each ``LoadedInstitution``, in ``inst_id`` order. ``failures`` collects the
+        institution_ids whose payload failed to
         parse / validate. Failures are logged at WARNING; the caller decides
         whether to abort. With ``held`` (a list), an institution whose
         ``6_storage.json`` does not load is appended there and recorded in the
@@ -201,11 +228,10 @@ def load_consolidated_outputs(run_dir: Path, *, held: list[str] | None = None,
     uid_by_inst = institution_uid_map(run_dir)
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     declared_release = manifest.get("storage_contract", {}).get("codebook_release")
+    del manifest  # tens of MB for a large run
     if declared_release not in (None, "v2.5", "2.7"):
         raise ValueError("unsupported storage codebook release")
 
-    loaded: list[LoadedInstitution] = []
-    failures: list[str] = []
     unstamped: list[str] = []
     for inst_dir in iter_institution_dirs(run_dir):
         path = inst_dir / "6_validate.json"
@@ -272,14 +298,12 @@ def load_consolidated_outputs(run_dir: Path, *, held: list[str] | None = None,
                     (institution_id, "legacy-format 6_validate.json without 6_storage.json in a 2.7 run"))
                 continue
             raise ValueError(f"{institution_id}: 2.7 run lacks explicit 6_storage.json")
-        loaded.append(
-            LoadedInstitution(
-                institution_id=institution_id,
-                response=response,
-                source_path=path,
-                institution_uid=institution_uid,
-                storage=storage,
-            )
+        yield LoadedInstitution(
+            institution_id=institution_id,
+            response=response,
+            source_path=path,
+            institution_uid=institution_uid,
+            storage=storage,
         )
     if unstamped:
         raise RuntimeError(
@@ -288,7 +312,6 @@ def load_consolidated_outputs(run_dir: Path, *, held: list[str] | None = None,
             + ", ".join(unstamped[:5])
             + ("…" if len(unstamped) > 5 else "")
         )
-    return loaded, failures
 
 
 def salvaged_fields_by_source(run_dir: Path) -> dict[tuple[str, str], str]:
@@ -316,7 +339,7 @@ def salvaged_fields_by_source(run_dir: Path) -> dict[tuple[str, str], str]:
     salvaged page always remains fully accounted for in the ledger itself.
     """
     out: dict[tuple[str, str], str] = {}
-    for rec in attrition.read_records(run_dir):
+    for rec in attrition.iter_records(run_dir):
         if rec.get("reason") != REASON_SALVAGED:
             continue
         url = rec.get("url")
@@ -644,69 +667,146 @@ def _v27_summary_row(response: ConsolidatedInstitutionResponseV27, storage: Stor
 # ---------------------------------------------------------------------------
 
 
-def _strip_nul(rows: list[dict[str, Any]], *, path: Path) -> list[dict[str, Any]]:
-    """Remove NUL (0x00) from string values, loudly. Returns rows unchanged if clean.
+class _StagedCsv:
+    """One output CSV, written row by row to ``staged`` and later renamed to ``path``.
 
-    PostgreSQL text columns cannot hold a NUL byte, and the component that
-    discovers that is the *loader*, three stages downstream. Measured 2026-08-24:
-    a single NUL in **5 of 3,633** source rows aborted the ingest of a
-    1,000-institution run with ``psycopg.DataError: PostgreSQL text fields cannot
-    contain NUL (0x00) bytes`` — after institutions and findings had already been
-    staged. The one-long-transaction design rolled it all back, so nothing partial
-    landed, but the run had to be re-persisted and re-ingested.
-
-    NUL is not data. It cannot occur in valid text content: it arrives from
-    scraped PDFs and from HTML served under a mislabelled encoding, and it rides
-    through Stage 4 → Stage 5 → here inside ``source_snippet`` and
-    ``source_title``. Removing it is lossless in the only sense that matters —
-    no character is lost, only a byte no text pipeline can represent.
-
-    Stripped at the CSV boundary rather than at scrape time on purpose: this is
-    the single choke point every Stage-7 table passes through, so one guard covers
-    every column, including ones added later. A scrape-time strip would be better
-    hygiene and is worth doing as well, but it would not protect a field
-    introduced after it.
-
-    The count is logged rather than silent: this mutates a published artifact, and
-    an artifact that differs from what the model emitted must say so.
+    :meth:`add` takes an institution's rows; :meth:`finish` raises whatever they
+    were refused for, or closes the file. The refusal waits for :meth:`finish`
+    because a 2.7 run reports a broken institution anywhere in the run before a
+    refused cell. A failure of the disk itself is raised at once.
     """
-    n_values = 0
-    n_bytes = 0
-    fields: set[str] = set()
-    cleaned: list[dict[str, Any]] = []
-    for row in rows:
+
+    def __init__(self, path: Path, columns: list[str], *, staged: Path) -> None:
+        self.path, self.staged = path, staged
+        self.n_rows = 0
+        self._nul_in_27 = False
+        self._error: Exception | None = None
+        self._nul_values = 0
+        self._nul_bytes = 0
+        self._nul_fields: set[str] = set()
+        self._file = staged.open("w", encoding="utf-8", newline="")
+        self._writer = csv.DictWriter(self._file, fieldnames=columns, extrasaction="raise")
+        self._writer.writeheader()
+
+    def add(self, rows: Iterable[dict[str, Any]]) -> None:
+        for row in rows:
+            self.n_rows += 1
+            if row.get("codebook_release") == "2.7" and any(isinstance(v, str) and "\x00" in v for v in row.values()):
+                self._nul_in_27 = True
+            row = self._strip_nul(row)
+            if self._nul_in_27 or self._error is not None:
+                continue
+            try:
+                self._writer.writerow(row)
+            except OSError:
+                raise
+            except Exception as exc:
+                self._error = exc
+
+    def _strip_nul(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Remove NUL (0x00) from string values. Returns the row itself if clean.
+
+        PostgreSQL text columns cannot hold a NUL byte, and the component that
+        discovers that is the *loader*, three stages downstream. Measured 2026-08-24:
+        a single NUL in **5 of 3,633** source rows aborted the ingest of a
+        1,000-institution run with ``psycopg.DataError: PostgreSQL text fields cannot
+        contain NUL (0x00) bytes`` — after institutions and findings had already been
+        staged. The one-long-transaction design rolled it all back, so nothing partial
+        landed, but the run had to be re-persisted and re-ingested.
+
+        NUL is not data. It cannot occur in valid text content: it arrives from
+        scraped PDFs and from HTML served under a mislabelled encoding, and it rides
+        through Stage 4 → Stage 5 → here inside ``source_snippet`` and
+        ``source_title``. Removing it is lossless in the only sense that matters —
+        no character is lost, only a byte no text pipeline can represent.
+
+        Stripped at the CSV boundary rather than at scrape time on purpose: this is
+        the single choke point every Stage-7 table passes through, so one guard covers
+        every column, including ones added later. A scrape-time strip would be better
+        hygiene and is worth doing as well, but it would not protect a field
+        introduced after it.
+
+        The count is logged (by :meth:`finish`) rather than silent: this mutates a
+        published artifact, and an artifact that differs from what the model emitted
+        must say so.
+        """
         new_row = row
         for key, value in row.items():
             if isinstance(value, str) and "\x00" in value:
                 if new_row is row:
                     new_row = dict(row)
-                n_values += 1
-                n_bytes += value.count("\x00")
-                fields.add(key)
+                self._nul_values += 1
+                self._nul_bytes += value.count("\x00")
+                self._nul_fields.add(key)
                 new_row[key] = value.replace("\x00", "")
-        cleaned.append(new_row)
-    if n_values:
-        logger.warning(
-            "%s: stripped %d NUL byte(s) from %d value(s) across field(s) %s — "
-            "NUL cannot be stored in a PostgreSQL text column and is not valid "
-            "text content; it originates in scraped PDF/HTML upstream",
-            path.name, n_bytes, n_values, ", ".join(sorted(fields)),
-        )
-    return cleaned
+        return new_row
 
-
-def _write_csv(path: Path, columns: list[str], rows: list[dict[str, Any]]) -> int:
-    """Write ``rows`` to ``path`` with header ``columns``. Returns row count."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    for row in rows:
-        if row.get("codebook_release") == "2.7" and any(isinstance(v, str) and "\x00" in v for v in row.values()):
+    def finish(self) -> int:
+        """Close the file, its bytes on disk, and return the row count; or raise the refusal."""
+        if self._nul_in_27:
             raise ValueError("2.7 storage cannot alter NUL-bearing text after provenance hashing")
-    rows = _strip_nul(rows, path=path)
-    with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=columns, extrasaction="raise")
-        writer.writeheader()
-        writer.writerows(rows)
-    return len(rows)
+        if self._nul_values:
+            logger.warning(
+                "%s: stripped %d NUL byte(s) from %d value(s) across field(s) %s — "
+                "NUL cannot be stored in a PostgreSQL text column and is not valid "
+                "text content; it originates in scraped PDF/HTML upstream",
+                self.path.name, self._nul_bytes, self._nul_values, ", ".join(sorted(self._nul_fields)),
+            )
+        if self._error is not None:
+            raise self._error
+        self._file.flush()
+        os.fsync(self._file.fileno())
+        self._file.close()
+        return self.n_rows
+
+    def discard(self) -> None:
+        """Close and delete the staged file, if it is still there."""
+        try:
+            self._file.close()
+        finally:
+            self.staged.unlink(missing_ok=True)
+
+
+def _staged_path(path: Path) -> Path:
+    """Where ``path`` is written before it is published; no ``g3o_*_v*.csv`` glob matches it."""
+    return path.with_name(f".{path.name}.tmp")
+
+
+def _previous_path(path: Path) -> Path:
+    """Where the file being replaced waits until all three new ones are in place."""
+    return path.with_name(f".{path.name}.previous")
+
+
+def _publish(tables: list[_StagedCsv]) -> None:
+    """Give the finished files their output names, as one set or not at all.
+
+    Three renames cannot be one atomic step, so the old files are moved aside
+    first and the summary, which every reader of ``final/`` requires, goes first
+    and comes back last. A process killed in between leaves an incomplete set,
+    which readers refuse, never new rows beside an old summary. An error puts the
+    old files back.
+    """
+    moved: list[Path] = []
+    installed: list[Path] = []
+    try:
+        for table in reversed(tables):
+            if table.path.exists():
+                os.replace(table.path, _previous_path(table.path))
+                moved.append(table.path)
+        for table in tables:
+            os.replace(table.staged, table.path)
+            installed.append(table.path)
+    except BaseException:
+        for path in reversed(installed):
+            path.unlink()
+        for path in reversed(moved):
+            os.replace(_previous_path(path), path)
+        raise
+    for table in tables:
+        try:
+            _previous_path(table.path).unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Stage 7: could not delete %s: %s", _previous_path(table.path).name, exc)
 
 
 def write_run_csvs(
@@ -733,7 +833,8 @@ def write_run_csvs(
         run_date: ISO date for provenance; defaults to UTC today.
         activities_tool / sources_tool: ``run_tool`` provenance value for each CSV.
         skip_integrity_check: bypass post-persist FK validation (escape hatch).
-        When False (default), validates all FK constraints after writing. Note:
+        When False (default), validates all FK constraints on the written files,
+        before they take their output names. Note:
         ``check_metadata=False`` is used during write for performance; use the
         ``validate-integrity`` CLI command for full metadata validation.
 
@@ -743,7 +844,8 @@ def write_run_csvs(
     Raises:
         FileExistsError: if ``overwrite=False`` and any CSV already exists.
         ValidationError: if any ``6_validate.json`` fails schema validation.
-        IntegrityError: if post-persist FK validation fails (when ``skip_integrity_check=False``).
+        IntegrityError: if post-persist FK validation fails (when ``skip_integrity_check=False``);
+            no CSV is published then.
             Import from ``g3o.persist.integrity.IntegrityError`` or ``g3o.persist.IntegrityError``.
     """
     require_layout(run_dir)
@@ -752,90 +854,126 @@ def write_run_csvs(
     sources_path = final_dir / f"g3o_activity_sources_v{version}.csv"
     summary_path = final_dir / f"g3o_institution_summary_v{version}.csv"
 
-    if not overwrite:
+    def refuse_existing() -> None:
         existing = [p for p in (activities_path, sources_path, summary_path) if p.exists()]
-        if existing:
+        if existing and not overwrite:
             raise FileExistsError(
                 "Refusing to overwrite existing CSVs (pass overwrite=True): "
                 + ", ".join(str(p) for p in existing)
             )
 
+    refuse_existing()
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     storage_metadata = manifest.get("storage_contract", {})
+    del manifest
     if storage_metadata and not isinstance(storage_metadata, dict):
         raise ValueError("storage_contract must be explicit metadata")
     is_27 = storage_metadata.get("codebook_release") == "2.7"
     held: list[str] | None = [] if is_27 else None  # 2.7: an unreadable storage holds that institution
-    loaded, failures = load_consolidated_outputs(run_dir, held=held)
-    if failures and is_27:
-        raise ValueError("2.7 output cannot silently omit failed institution payloads")
-    salvaged_by_source = salvaged_fields_by_source(run_dir)
+    failures: list[str] = []
+    n_institutions = 0
 
-    activity_rows: list[dict[str, Any]] = []
-    source_rows: list[dict[str, Any]] = []
-    summary_rows: list[dict[str, Any]] = []
-    for li in loaded:
-        activity_rows.extend(
-            build_activity_rows(
-                li.response,
-                run_id=run_id,
-                run_model=run_model,
-                institution_uid=li.institution_uid,
-                run_tool=activities_tool,
-                run_date=run_date,
-                storage=li.storage,
-                storage_metadata=storage_metadata,
-            )
-        )
-        source_rows.extend(
-            build_source_rows(
-                li.response,
-                run_id=run_id,
-                run_model=run_model,
-                institution_uid=li.institution_uid,
-                run_tool=sources_tool,
-                run_date=run_date,
-                salvaged_by_source=salvaged_by_source,
-                storage=li.storage,
-                storage_metadata=storage_metadata,
-            )
-        )
-        summary_rows.append(
-            build_summary_row(
-                li.response,
-                run_id=run_id,
-                institution_uid=li.institution_uid,
-                run_date=run_date,
-                storage=li.storage,
-                storage_metadata=storage_metadata,
-            )
-        )
+    # What is wrong with the run is raised in a fixed order, whichever institution
+    # comes first: a refusal to load any institution, then a failed payload in a 2.7
+    # run, then the ledger, then the rows, then the cells. So a later kind waits.
+    row_error: Exception | None = None
+    salvaged_by_source: dict[tuple[str, str], str] = {}
+    try:
+        salvaged_by_source = salvaged_fields_by_source(run_dir)
+    except Exception as exc:
+        row_error = exc
 
-    n_activities = _write_csv(activities_path, ACTIVITY_COLUMNS, activity_rows)
-    n_sources = _write_csv(sources_path, ACTIVITY_SOURCE_COLUMNS, source_rows)
-    n_summary = _write_csv(summary_path, SUMMARY_COLUMNS, summary_rows)
+    made_final_dir = not final_dir.exists()
+    final_dir.mkdir(parents=True, exist_ok=True)
+    tables: list[_StagedCsv] = []
+    try:
+        for path, columns in ((activities_path, ACTIVITY_COLUMNS), (sources_path, ACTIVITY_SOURCE_COLUMNS),
+                              (summary_path, SUMMARY_COLUMNS)):
+            tables.append(_StagedCsv(path, columns, staged=_staged_path(path)))
+        activities_csv, sources_csv, summary_csv = tables
 
-    # Post-persist referential integrity validation (Phase 1 of FK integrity plan).
-    if skip_integrity_check:
-        integrity_report = None
-    else:
-        integrity_report = validate_run_csvs(run_dir, version=version, check_metadata=False)
-        if not integrity_report.is_valid:
-            logger.error(
-                "Stage 7: integrity validation failed after CSV write: %s",
-                integrity_report.summary(),
+        for li in iter_consolidated_outputs(run_dir, failures=failures, held=held):
+            n_institutions += 1
+            if row_error is not None:
+                continue
+            try:
+                activity_rows = build_activity_rows(
+                    li.response,
+                    run_id=run_id,
+                    run_model=run_model,
+                    institution_uid=li.institution_uid,
+                    run_tool=activities_tool,
+                    run_date=run_date,
+                    storage=li.storage,
+                    storage_metadata=storage_metadata,
+                )
+                source_rows = build_source_rows(
+                    li.response,
+                    run_id=run_id,
+                    run_model=run_model,
+                    institution_uid=li.institution_uid,
+                    run_tool=sources_tool,
+                    run_date=run_date,
+                    salvaged_by_source=salvaged_by_source,
+                    storage=li.storage,
+                    storage_metadata=storage_metadata,
+                )
+                summary_row = build_summary_row(
+                    li.response,
+                    run_id=run_id,
+                    institution_uid=li.institution_uid,
+                    run_date=run_date,
+                    storage=li.storage,
+                    storage_metadata=storage_metadata,
+                )
+            except Exception as exc:
+                row_error = exc
+                continue
+            activities_csv.add(activity_rows)
+            sources_csv.add(source_rows)
+            summary_csv.add([summary_row])
+
+        if failures and is_27:
+            raise ValueError("2.7 output cannot silently omit failed institution payloads")
+        if row_error is not None:
+            raise row_error
+        n_activities, n_sources, n_summary = (table.finish() for table in tables)
+
+        # Referential integrity validation (Phase 1 of FK integrity plan), read back from
+        # disk before the files are published.
+        if skip_integrity_check:
+            integrity_report = None
+        else:
+            integrity_report = validate_csv_files(
+                run_dir,
+                activities_path=activities_csv.staged,
+                sources_path=sources_csv.staged,
+                summary_path=summary_csv.staged,
+                check_metadata=False,
             )
-            raise IntegrityError(integrity_report)
-        logger.info("Stage 7: integrity validation passed: %s", integrity_report.summary())
-        if integrity_report.warnings:
+            if not integrity_report.is_valid:
+                logger.error(
+                    "Stage 7: integrity validation failed after CSV write: %s",
+                    integrity_report.summary(),
+                )
+                raise IntegrityError(integrity_report)
+            logger.info("Stage 7: integrity validation passed: %s", integrity_report.summary())
             for w in integrity_report.warnings:
                 logger.warning("Stage 7: integrity warning: %s", w)
+
+        refuse_existing()  # another persist may have finished since the first check
+        _publish(tables)
+    finally:
+        for table in tables:
+            table.discard()
+        if made_final_dir and not any(final_dir.iterdir()):
+            final_dir.rmdir()
 
     return {
         "run_dir": str(run_dir),
         "run_id": run_id,
         "version": version,
-        "n_institutions": len(loaded),
+        "n_institutions": n_institutions,
         "n_load_failures": len(failures),
         "load_failures": failures,
         "held_institutions": held or [],
@@ -863,6 +1001,7 @@ __all__ = [
     "build_activity_rows",
     "build_source_rows",
     "build_summary_row",
+    "iter_consolidated_outputs",
     "load_consolidated_outputs",
     "sweep_uid_for",
     "write_run_csvs",

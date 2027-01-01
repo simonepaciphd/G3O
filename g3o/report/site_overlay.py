@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from g3o.common.urlnorm import site_host, site_root
+from g3o.report.backfill_kind import is_backfill_run
 from g3o.report.discovery_yield import registrable_domain
 
 logger = logging.getLogger(__name__)
@@ -212,6 +213,13 @@ def _run_meta(run_dir: Path) -> dict[str, str]:
     return meta
 
 
+def _is_backfill_dir(run_dir: Path) -> bool:
+    try:
+        return is_backfill_run(json.loads((run_dir / "manifest.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):  # _run_meta decides what an unreadable manifest means
+        return False
+
+
 def _uid_by_institution_id(run_dir: Path) -> dict[str, str]:
     """``institution_id`` → ``institution_uid``, from ``institution_report.csv``.
 
@@ -320,6 +328,9 @@ def build_overlay(
     An institution whose ``institution_uid`` is missing from its run's report is keyed
     ``__NOUID__<institution_id>`` rather than dropped or blank-keyed, so it can never
     silently join to a master row.
+
+    A back-fill folder is skipped and counted (``backfill_runs_skipped``): its
+    Stage-2 files are copies of an earlier run's, not new observations.
     """
     if precedence not in PRECEDENCE_MODES:
         raise ValueError(
@@ -332,8 +343,12 @@ def build_overlay(
         "runs": [],
         "records_harvested": 0,
         "records_without_uid": 0,
+        "backfill_runs_skipped": 0,
     }
     for run_dir in run_dirs:
+        if _is_backfill_dir(run_dir):
+            stats["backfill_runs_skipped"] += 1
+            continue
         records = harvest_run(run_dir)
         stats["runs"].append({"run_id": run_dir.name, "sites_found": len(records)})
         stats["records_harvested"] += len(records)

@@ -16,10 +16,11 @@ Read-only from disk. No network calls.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
-from g3o.common.institution_report import read_institution_report
+from g3o.common.institution_report import iter_report_records
 from g3o.common.paths import require_layout
 from g3o.common.timing import iso_to_dt, read_timing
 
@@ -55,6 +56,10 @@ _FINAL_STATUSES: tuple[str, ...] = (
 def _load_manifest(run_dir: Path) -> dict[str, Any]:
     p = run_dir / "manifest.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def _shared(value: Any) -> Any:
+    return sys.intern(value) if type(value) is str else value
 
 
 def compute_timing_summary(run_dir: str | Path, *, top_n: int = 10) -> dict[str, Any]:
@@ -112,7 +117,8 @@ def compute_timing_summary(run_dir: str | Path, *, top_n: int = 10) -> dict[str,
         per_inst_total = 0.0
         for stage, entry in timing.get("stages", {}).items():
             start, end, duration, ttype = (
-                entry["start_time"], entry["end_time"],
+                # one copy of a timestamp that a whole chunk of institutions shares
+                _shared(entry["start_time"]), _shared(entry["end_time"]),
                 entry["duration_seconds"], entry["timing_type"],
             )
             stage_entries.setdefault(stage, []).append((inst_id, start, end, duration))
@@ -177,19 +183,24 @@ def compute_timing_summary(run_dir: str | Path, *, top_n: int = 10) -> dict[str,
     }
 
 
-def compute_run_summary(run_dir: str | Path) -> dict[str, Any]:
+def compute_run_summary(
+    run_dir: str | Path, *, timing_summary: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Build the run-level summary: final-status breakdown + per-stage
-    completion counts + per-stage timing totals."""
+    completion counts + per-stage timing totals.
+
+    ``timing_summary`` is :func:`compute_timing_summary`'s result when the caller
+    already has it; its per-institution lists are the largest part of both files.
+    """
     run_dir = Path(run_dir)
     require_layout(run_dir)
     manifest = _load_manifest(run_dir)
     institution_ids: list[str] = manifest.get("institutions", [])
     n_institutions = len(institution_ids)
 
-    report_records = read_institution_report(run_dir)
     final_status_counts = {status: 0 for status in _FINAL_STATUSES}
     stage_reached_by_inst: dict[str, str | None] = {}
-    for r in report_records:
+    for r in iter_report_records(run_dir):
         status = r.get("final_status")
         if status in final_status_counts:
             final_status_counts[status] += 1
@@ -204,7 +215,8 @@ def compute_run_summary(run_dir: str | Path) -> dict[str, Any]:
         for s in _STAGE_ORDER[: idx + 1]:
             per_stage_completion[s] += 1
 
-    timing_summary = compute_timing_summary(run_dir)
+    if timing_summary is None:
+        timing_summary = compute_timing_summary(run_dir)
 
     return {
         "run_id": manifest.get("run_id", run_dir.name),
@@ -277,14 +289,16 @@ def write_run_summary(run_dir: str | Path) -> dict[str, Any]:
     run_dir = Path(run_dir)
     require_layout(run_dir)
     timing_summary = compute_timing_summary(run_dir)
-    (run_dir / "timing_summary.json").write_text(
-        json.dumps(timing_summary, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    summary = compute_run_summary(run_dir)
-    (run_dir / "run_summary.json").write_text(
-        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _write_json(run_dir / "timing_summary.json", timing_summary)
+    summary = compute_run_summary(run_dir, timing_summary=timing_summary)
+    _write_json(run_dir / "run_summary.json", summary)
     return summary
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    """``json.dumps(payload, indent=2)`` to ``path``, without building the text in memory."""
+    with path.open("w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
 
 
 __all__ = [
